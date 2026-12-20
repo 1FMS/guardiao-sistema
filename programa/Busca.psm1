@@ -153,8 +153,38 @@ function Get-GRaizesBusca($ctx) {
     }
 }
 
-function Get-GArquivosDe([string]$raiz) {
-    try { foreach ($f in [IO.Directory]::EnumerateFiles($raiz, '*', 'AllDirectories')) { if (-not $f.EndsWith('.guardiao-tmp')) { $f } } } catch { }
+# Pastas de uma raiz (a própria raiz primeiro, depois em ordem alfabética), entregues uma a uma: quem lê pelo
+# pipeline já trabalha na primeira enquanto as outras são encontradas. Uma pasta sem permissão é pulada, sem
+# interromper o resto. Com $estado, para assim que Cancelar for ligado ou o limite de resultados for atingido.
+function Get-GPastasDe([string]$raiz, $estado = $null) {
+    $pilha = New-Object System.Collections.Generic.Stack[string]
+    $pilha.Push($raiz)
+    while ($pilha.Count) {
+        if ($estado -and (Test-GParar $estado)) { return }
+        $d = $pilha.Pop(); $d
+        try { $subs = [IO.Directory]::GetDirectories($d) } catch { continue }
+        for ($i = $subs.Length - 1; $i -ge 0; $i--) { $pilha.Push($subs[$i]) }
+    }
+}
+function Test-GParar($estado) { $estado.Cancelar -or ($estado.Resultados -and $estado.Resultados.Count -ge $script:LimiteResultados) }
+function Get-GArquivosNaPasta([string]$pasta) {
+    try { foreach ($f in [IO.Directory]::GetFiles($pasta)) { if (-not $f.EndsWith('.guardiao-tmp')) { $f } } } catch { }
+}
+function Get-GArquivosDe([string]$raiz) { foreach ($d in (Get-GPastasDe $raiz)) { Get-GArquivosNaPasta $d } }
+
+# O arquivo da lixeira já voltou para o lugar? (lá existe um arquivo igual, byte a byte).
+# Arquivo só na nuvem (OneDrive) não é lido, para não baixá-lo.
+function Test-GJaRecuperado([string]$origem, [IO.FileInfo]$apagado) {
+    try {
+        $o = New-Object IO.FileInfo $origem
+        if (-not $o.Exists -or $o.Length -ne $apagado.Length -or (Test-GSomenteNuvem $o)) { return $false }
+        $h = [Security.Cryptography.SHA256]::Create()
+        try {
+            $s = $o.OpenRead(); try { $x = [BitConverter]::ToString($h.ComputeHash($s)) } finally { $s.Dispose() }
+            $s = $apagado.OpenRead(); try { $y = [BitConverter]::ToString($h.ComputeHash($s)) } finally { $s.Dispose() }
+            $x -eq $y
+        } finally { $h.Dispose() }
+    } catch { $false }
 }
 
 # Caminho na lixeira → caminho original. Quando o mesmo nome é apagado duas vezes no dia, o motor guarda o segundo
@@ -168,15 +198,17 @@ function Get-GRelOriginal([string]$raiz, [string]$arq) {
     if ([IO.File]::Exists($irmao) -or [IO.Directory]::Exists($irmao)) { $sem } else { $rel }
 }
 
+# Versoes: quantas versões estão guardadas (a de agora e as anteriores); 0 para um apagado.
 function New-GResultado($alvo, $r, [string]$arq, [string]$trecho) {
+    $rel = if ($r.Lixeira) { Get-GRelOriginal $r.Raiz $arq } else { Get-GRelativo $r.Raiz $arq }
     [pscustomobject]@{
-        Backup = $alvo.Nome; Rel = $(if ($r.Lixeira) { Get-GRelOriginal $r.Raiz $arq } else { Get-GRelativo $r.Raiz $arq })
-        Caminho = $arq; Lixeira = $r.Lixeira; ApagadoEm = $r.Dia; Trecho = $trecho; Ctx = $alvo.Ctx
+        Backup = $alvo.Nome; Rel = $rel; Caminho = $arq; Lixeira = $r.Lixeira; ApagadoEm = $r.Dia; Trecho = $trecho; Ctx = $alvo.Ctx
+        Versoes = $(if ($r.Lixeira) { 0 } else { @(Get-GVersoes $alvo.Ctx $rel).Count })
     }
 }
 
-# Procura em todos os backups ($alvos = @{ Nome; Ctx }, só discos conectados) por nome ou por texto.
-# $estado (hashtable sincronizada): Cancelar, Lidos, Total, Resultados (ArrayList sincronizada), Fim.
+# Procura em todos os backups ($alvos = @{ Nome; Ctx }, só discos conectados) por nome ou por texto, pasta por pasta.
+# $estado (hashtable sincronizada): Cancelar, Lidos, Total, Resultados (ArrayList sincronizada), Fim; Erro, se falhar.
 function Search-GArquivos($alvos, [string]$termo, [string]$modo, $estado) {
     try {
         $palavras = Get-GPalavras $termo
@@ -185,10 +217,12 @@ function Search-GArquivos($alvos, [string]$termo, [string]$modo, $estado) {
             $fila = New-Object System.Collections.Generic.List[object]
             foreach ($alvo in $alvos) {
                 foreach ($r in @(Get-GRaizesBusca $alvo.Ctx)) {
-                    foreach ($arq in (Get-GArquivosDe $r.Raiz)) {
-                        if ($estado.Cancelar) { return }
-                        if ([IO.Path]::GetExtension($arq).ToLowerInvariant() -in $script:ExtTexto) { $fila.Add(@($alvo, $r, $arq)) }
+                    Get-GPastasDe $r.Raiz $estado | ForEach-Object {
+                        foreach ($arq in (Get-GArquivosNaPasta $_)) {
+                            if ([IO.Path]::GetExtension($arq).ToLowerInvariant() -in $script:ExtTexto) { $fila.Add(@($alvo, $r, $arq)) }
+                        }
                     }
+                    if ($estado.Cancelar) { return }
                 }
             }
             $estado.Total = $fila.Count
@@ -201,18 +235,23 @@ function Search-GArquivos($alvos, [string]$termo, [string]$modo, $estado) {
         } else {
             foreach ($alvo in $alvos) {
                 foreach ($r in @(Get-GRaizesBusca $alvo.Ctx)) {
-                    foreach ($arq in (Get-GArquivosDe $r.Raiz)) {
-                        if ($estado.Cancelar -or $estado.Resultados.Count -ge $script:LimiteResultados) { return }
-                        $estado.Lidos++
-                        if (Test-GNomeTem ([IO.Path]::GetFileName($arq)) $palavras) { [void]$estado.Resultados.Add((New-GResultado $alvo $r $arq $null)) }
+                    Get-GPastasDe $r.Raiz $estado | ForEach-Object {
+                        foreach ($arq in (Get-GArquivosNaPasta $_)) {
+                            if (Test-GParar $estado) { break }
+                            $estado.Lidos++
+                            if (Test-GNomeTem ([IO.Path]::GetFileName($arq)) $palavras) { [void]$estado.Resultados.Add((New-GResultado $alvo $r $arq $null)) }
+                        }
                     }
+                    if (Test-GParar $estado) { return }
                 }
             }
         }
-    } finally { $estado.Fim = $true }
+    } catch { $estado.Erro = (Get-GErroBase $_).Message }   # antes do Fim: quem espera o Fim já encontra o motivo
+    finally { $estado.Fim = $true }
 }
 
 # Arquivos apagados (lixeira) de todos os backups, mais recentes primeiro; $termo filtra pelo nome.
+# Um apagado que já foi recuperado (o mesmo arquivo está de novo no lugar) não entra na lista.
 function Get-GApagados($alvos, [string]$termo) {
     $palavras = Get-GPalavras $termo
     $lista = foreach ($alvo in $alvos) {
@@ -220,7 +259,9 @@ function Get-GApagados($alvos, [string]$termo) {
             foreach ($arq in (Get-GArquivosDe $r.Raiz)) {
                 if ($palavras.Count -and -not (Test-GNomeTem ([IO.Path]::GetFileName($arq)) $palavras)) { continue }
                 $fi = New-Object IO.FileInfo $arq
-                [pscustomobject]@{ Backup = $alvo.Nome; Rel = (Get-GRelOriginal $r.Raiz $arq); Caminho = $arq; ApagadoEm = $r.Dia
+                $rel = Get-GRelOriginal $r.Raiz $arq
+                if (Test-GJaRecuperado (Get-GCaminhoOrigem $alvo.Ctx $rel) $fi) { continue }
+                [pscustomobject]@{ Backup = $alvo.Nome; Rel = $rel; Caminho = $arq; ApagadoEm = $r.Dia
                                    Tamanho = $fi.Length; Modificado = $fi.LastWriteTime; Ctx = $alvo.Ctx }
             }
         }

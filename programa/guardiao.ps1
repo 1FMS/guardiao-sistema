@@ -60,11 +60,11 @@ $EscalaPorTamanho = @{ Normal = 1.0; Grande = 1.15; MuitoGrande = 1.3 }
 $NomeTamanho = @{ Normal = 'Normal'; Grande = 'Grande'; MuitoGrande = 'Muito grande' }
 $script:Escala = $EscalaPorTamanho[$script:Config.TamanhoLetra]
 $script:Fontes = @{}
-function Get-Fonte([double]$pt, [switch]$Negrito, [switch]$Sublinhado) {
-    $k = "$pt|$Negrito|$Sublinhado|$script:Escala"
+function Get-Fonte([double]$tamanho, [switch]$Negrito, [switch]$Sublinhado) {
+    $k = "$tamanho|$Negrito|$Sublinhado|$script:Escala"
     if (-not $script:Fontes[$k]) {
         $estilo = if ($Sublinhado) { [Drawing.FontStyle]::Underline } else { [Drawing.FontStyle]::Regular }
-        $script:Fontes[$k] = New-Object Drawing.Font($(if ($Negrito) { 'Segoe UI Semibold' } else { 'Segoe UI' }), [single]($pt * $script:Escala), $estilo)
+        $script:Fontes[$k] = New-Object Drawing.Font($(if ($Negrito) { 'Segoe UI Semibold' } else { 'Segoe UI' }), [single]($tamanho * $script:Escala), $estilo)
     }
     $script:Fontes[$k]
 }
@@ -167,25 +167,26 @@ $FmtLinha = [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, En
 $FmtTexto = [Windows.Forms.TextFormatFlags]'Left, Top, WordBreak, NoPrefix'
 
 # ───────── controles com o visual do Guardião ─────────
-function New-Rotulo([string]$texto, [double]$pt = 12, $corTexto = $Cor.Texto, [switch]$Negrito, [int]$largura = 0) {
+function New-Rotulo([string]$texto, [double]$tamanho = 12, $corTexto = $Cor.Texto, [switch]$Negrito, [int]$largura = 0) {
     $l = New-Object Windows.Forms.Label
-    $l.Text = $texto; $l.Font = Get-Fonte $pt -Negrito:$Negrito; $l.ForeColor = $corTexto; $l.AutoSize = $true; $l.UseMnemonic = $false
+    $l.Text = $texto; $l.Font = Get-Fonte $tamanho -Negrito:$Negrito; $l.ForeColor = $corTexto; $l.AutoSize = $true; $l.UseMnemonic = $false
     $l.Margin = New-Margem 0 4 0 4
     if ($largura) { $l.MaximumSize = New-Object Drawing.Size (Get-Px $largura), 0 }
     $l
 }
 
-# $tipo: Principal (azul cheio) | Contorno (borda azul) | Normal (borda cinza) | Link (só texto sublinhado)
+# $tipo: Principal (azul cheio) | Perigo (vermelho cheio: não tem volta) | Contorno (borda azul) | Normal (borda cinza) | Link (só texto sublinhado)
 function New-Botao([string]$texto, [string]$tipo = 'Normal', [string]$icone = '') {
     $b = New-Object Windows.Forms.Button
     $b.Text = $texto; $b.UseMnemonic = $false; $b.AutoSize = $true; $b.AutoSizeMode = 'GrowAndShrink'
-    $b.Font = if ($tipo -eq 'Link') { Get-Fonte 12 -Sublinhado } else { Get-Fonte 13 -Negrito:($tipo -in 'Principal', 'Contorno') }
+    $b.Font = if ($tipo -eq 'Link') { Get-Fonte 12 -Sublinhado } else { Get-Fonte 13 -Negrito:($tipo -in 'Principal', 'Perigo', 'Contorno') }
     $b.MinimumSize = New-Object Drawing.Size (Get-Px 48), (Get-Px $(if ($tipo -eq 'Link') { 40 } else { 48 }))
     $b.Padding = New-Margem 12 0 12 0; $b.Margin = New-Margem 0 4 10 4
     $b.FlatStyle = 'Flat'; $b.Cursor = [Windows.Forms.Cursors]::Hand; $b.TextAlign = 'MiddleCenter'
     $b.FlatAppearance.BorderSize = 2
     switch ($tipo) {
         'Principal' { $b.BackColor = $Cor.Azul; $b.ForeColor = $Cor.Branco; $b.FlatAppearance.BorderColor = $Cor.Azul; $b.FlatAppearance.MouseOverBackColor = $Cor.AzulEscuro }
+        'Perigo' { $b.BackColor = $Cor.Vermelho; $b.ForeColor = $Cor.Branco; $b.FlatAppearance.BorderColor = $Cor.Vermelho; $b.FlatAppearance.MouseOverBackColor = New-Cor 140 29 23 }
         'Contorno' { $b.BackColor = $Cor.Branco; $b.ForeColor = $Cor.Azul; $b.FlatAppearance.BorderColor = $Cor.Azul; $b.FlatAppearance.MouseOverBackColor = $Cor.AzulClaro }
         'Link' { $b.BackColor = $Cor.Fundo; $b.ForeColor = $Cor.Azul; $b.FlatAppearance.BorderSize = 0; $b.FlatAppearance.MouseOverBackColor = $Cor.Hover; $b.Padding = New-Margem 4 0 4 0 }
         default { $b.BackColor = $Cor.Branco; $b.ForeColor = $Cor.Texto; $b.FlatAppearance.BorderColor = $Cor.Borda; $b.FlatAppearance.MouseOverBackColor = $Cor.Hover }
@@ -270,7 +271,8 @@ function Format-Onde([string]$backup, [string]$rel) {
 }
 
 # Janela de mensagem com letra grande. Devolve o texto do botão clicado ($null se fechou no X).
-function Show-Dialogo([string]$titulo, [string]$texto, [string[]]$botoes = @('OK'), [string]$tipo = 'Info') {
+# -Perigo: o primeiro botão faz algo sem volta; ele fica vermelho e o Enter escolhe o último (o seguro).
+function Show-Dialogo([string]$titulo, [string]$texto, [string[]]$botoes = @('OK'), [string]$tipo = 'Info', [switch]$Perigo) {
     $dono = [Windows.Forms.Form]::ActiveForm
     if (-not $dono -and $Janela -and $Janela.Visible) { $dono = $Janela }
     $f = New-Object Windows.Forms.Form
@@ -284,15 +286,18 @@ function Show-Dialogo([string]$titulo, [string]$texto, [string[]]$botoes = @('OK
     if ($titulo) { $txt.Controls.Add((New-Rotulo $titulo 16 $Cor.Texto -Negrito -largura 540)) }
     if ($texto) { $txt.Controls.Add((New-Rotulo $texto 13 $Cor.Texto -largura 540)) }
     $fila = New-Fila; $fila.Margin = New-Margem 0 18 0 0
+    $padrao = $null
     for ($i = 0; $i -lt $botoes.Count; $i++) {
-        $b = New-Botao $botoes[$i] $(if ($i -eq 0) { 'Principal' } else { 'Normal' })
+        $b = New-Botao $botoes[$i] $(if ($i -gt 0) { 'Normal' } elseif ($Perigo) { 'Perigo' } else { 'Principal' })
         $b.Add_Click({ $this.FindForm().Tag = $this.Text; $this.FindForm().Close() })
         $fila.Controls.Add($b)
-        if ($i -eq 0) { $f.AcceptButton = $b }
-        if ($i -eq $botoes.Count - 1 -and $botoes.Count -gt 1) { $f.CancelButton = $b }
+        $ultimo = $i -eq $botoes.Count - 1
+        if (($i -eq 0 -and -not $Perigo) -or ($ultimo -and $Perigo)) { $f.AcceptButton = $b; $padrao = $b }
+        if ($ultimo -and $botoes.Count -gt 1) { $f.CancelButton = $b }
     }
     $g.Controls.Add($pic, 0, 0); $g.Controls.Add($txt, 1, 0); $g.Controls.Add($fila, 1, 1)
     $f.Controls.Add($g)
+    if ($padrao) { $f.ActiveControl = $padrao }
     if ($dono) { [void]$f.ShowDialog($dono) } else { [void]$f.ShowDialog() }
     $r = $f.Tag; $f.Dispose(); $r
 }
@@ -473,9 +478,11 @@ function New-BotaoGrande([string]$titulo, [string]$descricao, [string]$icone, [s
         $fundo = if ($t.Principal) { if ($t.Sobre) { $Cor.AzulEscuro } else { $Cor.Azul } } else { if ($t.Sobre) { $Cor.AzulClaro } else { $Cor.Branco } }
         $pincel = New-Object Drawing.SolidBrush $fundo; $g.FillPath($pincel, $caminho); $pincel.Dispose()
         if (-not $t.Principal) { $pen = New-Object Drawing.Pen $Cor.Borda, 2; $g.DrawPath($pen, $caminho); $pen.Dispose() }
+        $caminho.Dispose()
         if ($this.Focused) {
             $pen = New-Object Drawing.Pen $(if ($t.Principal) { $Cor.Grifo } else { $Cor.Azul }), 3
-            $g.DrawPath($pen, (New-Retangulo (New-Object Drawing.Rectangle 6, 6, ($this.Width - 13), ($this.Height - 13)) (Get-Px 9))); $pen.Dispose()
+            $foco = New-Retangulo (New-Object Drawing.Rectangle 6, 6, ($this.Width - 13), ($this.Height - 13)) (Get-Px 9)
+            $g.DrawPath($pen, $foco); $pen.Dispose(); $foco.Dispose()
         }
         $corTexto = if ($t.Principal) { $Cor.Branco } else { $Cor.Texto }
         $m = Get-Px 22; $tamIc = Get-Px 40
@@ -557,6 +564,7 @@ function Invoke-FundoLinha($e, [bool]$selecionado, $fundoLista = $Cor.Fundo) {
     $p = New-Retangulo $r (Get-Px 10)
     $pinc = New-Object Drawing.SolidBrush $(if ($selecionado) { $Cor.AzulClaro } else { $Cor.Branco }); $g.FillPath($pinc, $p); $pinc.Dispose()
     $pen = New-Object Drawing.Pen $(if ($selecionado) { $Cor.Azul } else { $Cor.BordaSuave }), $(if ($selecionado) { 3 } else { 1 }); $g.DrawPath($pen, $p); $pen.Dispose()
+    $p.Dispose()
     $r
 }
 # Texto de uma linha com as palavras procuradas grifadas em amarelo.
@@ -700,7 +708,7 @@ function Start-Busca {
             Search-GArquivos $alvos $termo $modo $estado
         } catch { $estado.Erro = "$($_.Exception.Message)"; $estado.Fim = $true }
     }).AddArgument((Join-Path $Programa 'Busca.psm1')).AddArgument($a.Alvos).AddArgument($termo).AddArgument($modo).AddArgument($estado)
-    $p.Busca = @{ PS = $ps; H = $ps.BeginInvoke(); Estado = $estado; Modo = $modo; Ausentes = $a.Ausentes }
+    $p.Busca = @{ PS = $ps; H = $ps.BeginInvoke(); Estado = $estado; Modo = $modo; Ausentes = $a.Ausentes; Alvos = $a.Alvos }
     $p.Vistos = 0; $p.Palavras = @(Get-GPalavras $termo)
     $p.LStatus.Text = 'Procurando…'; $p.BParar.Visible = $true; $p.BProcurar.Enabled = $false
 }
@@ -717,7 +725,8 @@ function Update-Busca {
             $r = $e.Resultados[$i]
             $nome = [IO.Path]::GetFileName($r.Rel)
             $l2 = if ($r.Lixeira) { 'Estava em ' + (Format-Onde $r.Backup $r.Rel) } else { 'Em ' + (Format-Onde $r.Backup $r.Rel) }
-            $l3 = if ($r.Trecho) { $r.Trecho } elseif ($r.Lixeira) { "Você apagou $(Format-DiaApagado $r.ApagadoEm)" } else { 'Salvo ' + (Format-Quando ([IO.File]::GetLastWriteTime($r.Caminho))) }
+            $l3 = if ($r.Trecho) { $r.Trecho } elseif ($r.Lixeira) { "Você apagou $(Format-DiaApagado $r.ApagadoEm)" }
+                  else { 'Salvo ' + (Format-Quando ([IO.File]::GetLastWriteTime($r.Caminho))) + $(if ($r.Versoes -gt 1) { " · $($r.Versoes) versões guardadas" } else { '' }) }
             [void]$p.LbRes.Items.Add((New-ItemLista @{ Tipo = 'Resultado'; R = $r; Nome = $nome; L2 = $l2; L3 = $l3; Trecho = [bool]$r.Trecho } "$nome. $l2. $l3"))
         }
         $p.LbRes.EndUpdate()
@@ -729,7 +738,9 @@ function Update-Busca {
         $p.LStatus.Text = if ($b.Modo -eq 'Texto' -and $e.Total) { "Lendo $(Format-Numero $e.Lidos) de $(Format-Numero $e.Total) arquivos…$ja" } else { "Procurando…$ja" }
         return
     }
-    $t = if ($e.Erro) { "Não foi possível procurar: $($e.Erro)" }
+    $sumiu = @($b.Alvos | Where-Object { -not [IO.Directory]::Exists((ConvertTo-GLongo $_.Ctx.Base)) }).Count -gt 0
+    $t = if ($sumiu) { 'O disco de backup foi desconectado durante a busca. Conecte o disco e procure de novo.' + $(if ($n) { " Encontramos $n até ele sair." } else { '' }) }
+         elseif ($e.Erro) { "Não foi possível procurar: $($e.Erro)" }
          elseif ($e.Cancelar) { 'Busca interrompida.' + $(if ($n) { " Encontramos $n até aqui." } else { '' }) }
          elseif (-not $n) { if ($b.Modo -eq 'Texto') { 'Nada encontrado com essas palavras. Tente outras palavras, ou procure pelo nome do arquivo.' } else { 'Nada encontrado com esse nome. Tente uma parte menor do nome, ou procure por palavras do texto.' } }
          elseif ($n -ge 300) { 'Encontramos muitos arquivos. Mostrando os 300 primeiros: escreva mais palavras para achar mais rápido.' }
@@ -816,6 +827,18 @@ function Show-Versoes {
     Update-AcoesVersao
 }
 
+# Cópias abertas com "Abrir para ver" (só leitura, na pasta temporária). As de mais de um dia saem ao abrir o Guardião.
+$PastaVersoesAbertas = Join-Path $env:TEMP 'Guardiao-versoes'
+function Clear-VersoesAbertas {
+    if (-not [IO.Directory]::Exists($PastaVersoesAbertas)) { return }
+    foreach ($d in [IO.Directory]::GetDirectories($PastaVersoesAbertas)) {
+        try {
+            if ([IO.Directory]::GetCreationTime($d) -gt (Get-Date).AddDays(-1)) { continue }
+            foreach ($f in [IO.Directory]::GetFiles($d)) { [IO.File]::SetAttributes($f, 'Normal') }
+            [IO.Directory]::Delete($d, $true)
+        } catch { }   # ainda aberto em outro programa: fica para a próxima vez
+    }
+}
 function Get-VersaoEscolhida {
     $p = $script:Pro
     if ($p.LbVer.SelectedIndex -lt 0 -or -not $p.LbRes.SelectedItem -or $p.LbRes.SelectedItem.Tipo -ne 'Resultado') { [void](Show-Dialogo 'Escolha uma versão' 'Clique primeiro no arquivo e depois na versão que você quer.' @('OK') 'Alerta'); return $null }
@@ -824,7 +847,7 @@ function Get-VersaoEscolhida {
 function Open-Versao {
     $e = Get-VersaoEscolhida; if (-not $e) { return }
     try {
-        $pasta = Join-Path $env:TEMP ('Guardiao-versoes\' + (Get-Date).ToString('yyyyMMdd-HHmmss')); [IO.Directory]::CreateDirectory($pasta) | Out-Null
+        $pasta = Join-Path $PastaVersoesAbertas ((Get-Date).ToString('yyyyMMdd-HHmmss-fff')); [IO.Directory]::CreateDirectory($pasta) | Out-Null
         $c = Join-Path $pasta ([IO.Path]::GetFileName($e.R.Rel))
         [IO.File]::Copy($e.V.Caminho, $c, $true); (New-Object IO.FileInfo $c).IsReadOnly = $true
         Start-Process -FilePath $c
@@ -912,14 +935,23 @@ function New-TelaApagados {
     $lb.Add_MouseClick({ $i = $this.IndexFromPoint($_.Location); if ($i -ge 0 -and $this.Items[$i].Tipo -eq 'Apagado' -and (Get-RetanguloRecuperar $this $i).Contains($_.Location)) { Restore-Apagado $this.Items[$i] } })
     $lb.Add_MouseMove({ $i = $this.IndexFromPoint($_.Location); $this.Cursor = if ($i -ge 0 -and $this.Items[$i].Tipo -eq 'Apagado' -and (Get-RetanguloRecuperar $this $i).Contains($_.Location)) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default } })
     $lb.Add_KeyDown({ if ($_.KeyCode -eq 'Enter' -and $this.SelectedItem -and $this.SelectedItem.Tipo -eq 'Apagado') { Restore-Apagado $this.SelectedItem; $_.SuppressKeyPress = $true } })
-    $lb.Add_SelectedIndexChanged({ $s = $this.SelectedItem; if ($s -and $s.Tipo -eq 'Grupo' -and $this.SelectedIndex + 1 -lt $this.Items.Count) { $this.SelectedIndex++ } })
+    # o título de um grupo não é escolhido: a seleção pula para o arquivo de baixo (ou o de cima, subindo com a seta)
+    $lb.Add_SelectedIndexChanged({
+        $i = $this.SelectedIndex; $s = $this.SelectedItem
+        if ($s -and $s.Tipo -eq 'Grupo') {
+            if ($i -lt $script:Apa.Anterior -and $i -gt 0) { $this.SelectedIndex = $i - 1 }
+            elseif ($i + 1 -lt $this.Items.Count) { $this.SelectedIndex = $i + 1 }
+            return
+        }
+        $script:Apa.Anterior = $i
+    })
     Add-Linha $g $lb 'P100'
     $rod = New-Grade @('P100', 'Auto'); $rod.AutoSize = $true; $rod.Dock = 'Fill'; $rod.Margin = New-Margem 0 8 0 0
     $lResumo = New-Rotulo '' 12 $Cor.Suave -largura 700; $lResumo.Anchor = 'Left'
     $bLiberar = New-Botao 'Liberar espaço…' 'Normal' 'lixeira'; $bLiberar.Margin = New-Object Windows.Forms.Padding 0; $bLiberar.Anchor = 'Right'
     $rod.Controls.Add($lResumo, 0, 0); $rod.Controls.Add($bLiberar, 1, 0)
     Add-Linha $g $rod
-    $script:Apa = @{ TBusca = $tBusca; LStatus = $lStatus; Lb = $lb; LResumo = $lResumo; Carga = $null; Termo = ''; Timer = $null; Ausentes = @() }
+    $script:Apa = @{ TBusca = $tBusca; LStatus = $lStatus; Lb = $lb; LResumo = $lResumo; Carga = $null; Termo = ''; Timer = $null; Ausentes = @(); Anterior = -1 }
     $bProcurar.Add_Click({ Start-CargaApagados $script:Apa.TBusca.Text.Trim() })
     $tBusca.Add_KeyDown({ if ($_.KeyCode -eq 'Enter') { Start-CargaApagados $script:Apa.TBusca.Text.Trim(); $_.SuppressKeyPress = $true } })
     $bLiberar.Add_Click({ Show-LiberarEspaco })
@@ -994,7 +1026,7 @@ function Invoke-DesenhoApagado($e) {
     [Windows.Forms.TextRenderer]::DrawText($g, $it.L2, (Get-Fonte 12), (New-Object Drawing.Rectangle $x, ($r.Y + (Get-Px 40)), $w, (Get-Px 24)), $Cor.Suave, $FmtLinha)
     $p = New-Retangulo $br (Get-Px 8)
     $pinc = New-Object Drawing.SolidBrush $Cor.Branco; $g.FillPath($pinc, $p); $pinc.Dispose()
-    $pen = New-Object Drawing.Pen $Cor.Azul, 2; $g.DrawPath($pen, $p); $pen.Dispose()
+    $pen = New-Object Drawing.Pen $Cor.Azul, 2; $g.DrawPath($pen, $p); $pen.Dispose(); $p.Dispose()
     [Windows.Forms.TextRenderer]::DrawText($g, 'Recuperar', (Get-Fonte 13 -Negrito), $br, $Cor.Azul, ([Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine, NoPrefix'))
 }
 
@@ -1008,8 +1040,23 @@ function Restore-Apagado($it) {
     }
     try {
         $d = Restore-GArquivo $x.Ctx $x.Rel $x.Caminho
+        Remove-LinhaApagado $it
         if ((Show-Dialogo 'Pronto! O arquivo voltou.' """$($it.Nome)"" está de novo na pasta:`n$pasta" @('OK', 'Mostrar a pasta') 'Ok') -eq 'Mostrar a pasta') { Start-Process explorer.exe "/select,`"$(ConvertTo-GCurto $d)`"" }
     } catch { [void](Show-Dialogo 'Não foi possível recuperar' "$((Get-GErroBase $_).Message)`n`nSe houver um arquivo com esse nome aberto em outro programa, feche-o e tente de novo." @('OK') 'Alerta') }
+}
+
+# Tira da lista o arquivo que acabou de voltar (e o título do grupo, se ele ficou vazio).
+function Remove-LinhaApagado($it) {
+    $lb = $script:Apa.Lb; $i = -1
+    for ($k = 0; $k -lt $lb.Items.Count; $k++) { $o = $lb.Items[$k]; if ($o.Tipo -eq 'Apagado' -and $o.X.Caminho -eq $it.X.Caminho) { $i = $k; break } }
+    if ($i -lt 0) { return }
+    $lb.BeginUpdate()
+    $lb.Items.RemoveAt($i)
+    if ($i -gt 0 -and $lb.Items[$i - 1].Tipo -eq 'Grupo' -and ($i -ge $lb.Items.Count -or $lb.Items[$i].Tipo -eq 'Grupo')) { $lb.Items.RemoveAt($i - 1); $i-- }
+    $lb.EndUpdate()
+    $script:Apa.Anterior = -1
+    if ($i -lt $lb.Items.Count) { $lb.SelectedIndex = $i } elseif ($lb.Items.Count) { $lb.SelectedIndex = $lb.Items.Count - 1 }
+    if (-not $lb.Items.Count) { $script:Apa.LStatus.Text = 'Nenhum arquivo apagado para mostrar aqui.' }
 }
 
 function Show-LiberarEspaco {
@@ -1028,7 +1075,7 @@ function Show-LiberarEspaco {
     $lRes = New-Rotulo '' 13 $Cor.Texto -largura 560; Add-Linha $g $lRes
     Add-Linha $g (New-Rotulo 'O que for apagado aqui sai do backup para sempre. Isso não tem volta.' 12 $Cor.Laranja -Negrito -largura 560)
     $fila = New-Fila; $fila.Margin = New-Margem 0 16 0 0
-    $bOk = New-Botao 'Apagar de vez…' 'Principal'; $bNao = New-Botao 'Cancelar' 'Normal'
+    $bOk = New-Botao 'Apagar de vez…' 'Perigo'; $bNao = New-Botao 'Cancelar' 'Normal'
     $fila.Controls.AddRange(@($bOk, $bNao)); Add-Linha $g $fila
     $f.Controls.Add($g); $f.CancelButton = $bNao
     $script:Liberar = @{ Alvos = $al.Alvos; Opc = $opc; Cb = $cb; LRes = $lRes; BOk = $bOk; Total = 0; Bytes = 0; Antes = $null }
@@ -1043,7 +1090,7 @@ function Show-LiberarEspaco {
     $bNao.Add_Click({ $this.FindForm().Close() })
     $bOk.Add_Click({
         $L = $script:Liberar
-        if ((Show-Dialogo "Apagar de vez $(Format-Numero $L.Total) arquivo(s) ($(Format-GTamanho $L.Bytes))?" 'Eles saem do backup para sempre. Isso não tem volta.' @('Apagar de vez', 'Cancelar') 'Alerta') -ne 'Apagar de vez') { return }
+        if ((Show-Dialogo "Apagar de vez $(Format-Numero $L.Total) arquivo(s) ($(Format-GTamanho $L.Bytes))?" 'Eles saem do backup para sempre. Isso não tem volta.' @('Apagar de vez', 'Cancelar') 'Alerta' -Perigo) -ne 'Apagar de vez') { return }
         $n = 0; foreach ($x in $L.Alvos) { $n += Clear-GLixeiraAntesDe $x.Ctx $L.Antes }
         $this.FindForm().Close()
         [void](Show-Dialogo 'Pronto.' "$(Format-Numero $n) arquivo(s) saíram do backup." @('OK') 'Ok')
@@ -1183,7 +1230,7 @@ function Invoke-EditarBackup([string]$id) {
 function Remove-Backup([string]$id) {
     $p = @($script:Config.Perfis) | Where-Object { $_.Id -eq $id } | Select-Object -First 1
     if (-not $p) { return }
-    $r = Show-Dialogo "Parar de proteger ""$($p.Nome)""?" "Os arquivos já copiados NÃO serão apagados: continuam no disco de backup, na pasta $($p.DestinoPasta)." @('Parar de proteger', 'Cancelar') 'Alerta'
+    $r = Show-Dialogo "Parar de proteger ""$($p.Nome)""?" "Os arquivos já copiados NÃO serão apagados: continuam no disco de backup, na pasta $($p.DestinoPasta)." @('Parar de proteger', 'Cancelar') 'Alerta' -Perigo
     if ($r -eq 'Parar de proteger') { $script:Config.Perfis = @($script:Config.Perfis | Where-Object { $_.Id -ne $id }); Save-Config; Update-Cartoes $true }
 }
 
@@ -1315,7 +1362,7 @@ function Show-Assistente($existente) {
     $ls = New-Rotulo 'Fica em "Arquivos apagados" até você mesmo decidir apagar.' 12 $Cor.Suave; $ls.Margin = New-Margem 26 0 0 6; $p4.Controls.Add($ls)
     $fPrazo = New-Fila
     $rPrazo = New-Opcao 'Guardar por'
-    $nDiasL = New-Numero 1 3650 $p.DiasLixeira; $nDiasL.AccessibleName = 'Dias para guardar os apagados'
+    $nDiasL = New-Numero 1 3650 $(if ($p.DiasLixeira -gt 0) { $p.DiasLixeira } else { 365 }); $nDiasL.AccessibleName = 'Dias para guardar os apagados'
     $lPrazo = New-Rotulo 'dias e depois apagar' 13; $lPrazo.Margin = New-Margem 0 10 0 0
     $fPrazo.Controls.AddRange(@($rPrazo, $nDiasL, $lPrazo)); $p4.Controls.Add($fPrazo)
     $rSempre.Checked = $p.RegraApagados -ne 'Prazo'; $rPrazo.Checked = $p.RegraApagados -eq 'Prazo'
@@ -1444,10 +1491,13 @@ function Confirm-ReducaoPrazo($antigo, $novo) {
     if (-not $antigo -or $novo.RegraApagados -ne 'Prazo') { return $true }
     if ($antigo.RegraApagados -eq 'Prazo' -and $novo.DiasLixeira -ge $antigo.DiasLixeira) { return $true }
     $b = $null; try { $b = Resolve-GBase $antigo } catch { }
-    if (-not $b) { return $true }
+    if (-not $b) {
+        # sem o disco não dá para contar, mas a mudança vale assim que ele voltar: pergunta do mesmo jeito
+        return (Show-Dialogo "Apagar de vez o que foi apagado há mais de $($novo.DiasLixeira) dias?" "O disco de backup não está conectado, então agora não dá para contar quantos arquivos são.`n`nQuando o disco voltar, os arquivos apagados há mais de $($novo.DiasLixeira) dias saem do backup de vez." @('Continuar', 'Voltar') 'Alerta' -Perigo) -eq 'Continuar'
+    }
     $r = Get-GResumoLixeira (New-GContexto $antigo $b $Logs) (Get-Date).Date.AddDays(-$novo.DiasLixeira)
     if (-not $r.Arquivos) { return $true }
-    (Show-Dialogo "Com essa mudança, $(Format-Numero $r.Arquivos) arquivo(s) apagado(s) ($(Format-GTamanho $r.Bytes)) vão sair do backup de vez. Continuar?" "São os que foram apagados há mais de $($novo.DiasLixeira) dias. Eles saem na próxima limpeza." @('Continuar', 'Voltar') 'Alerta') -eq 'Continuar'
+    (Show-Dialogo "Com essa mudança, $(Format-Numero $r.Arquivos) arquivo(s) apagado(s) ($(Format-GTamanho $r.Bytes)) vão sair do backup de vez. Continuar?" "São os que foram apagados há mais de $($novo.DiasLixeira) dias. Eles saem na próxima limpeza." @('Continuar', 'Voltar') 'Alerta' -Perigo) -eq 'Continuar'
 }
 
 function Invoke-AvancarAssistente {
@@ -1687,6 +1737,10 @@ function Wait-Ate([scriptblock]$cond, [int]$segundos = 15) {
     $fim = (Get-Date).AddSeconds($segundos)
     while (-not (& $cond) -and (Get-Date) -lt $fim) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
 }
+function Add-Verificacao([string]$nome, [bool]$ok, [string]$detalhe) {
+    [IO.Directory]::CreateDirectory($Captura) | Out-Null
+    [IO.File]::AppendAllText("$Captura\verificacoes.txt", "$(if ($ok) { 'ok' } else { 'FALHOU' }): $nome ($detalhe)`r`n", (New-Object Text.UTF8Encoding $false))
+}
 function Save-Captura($form, [string]$nome) {
     [IO.Directory]::CreateDirectory($Captura) | Out-Null
     $form.Refresh(); [Windows.Forms.Application]::DoEvents()
@@ -1733,7 +1787,31 @@ if ($Captura) {
         Wait-Ate { -not $script:Pro.Busca } 30
         $mais = 0; for ($i = 0; $i -lt $script:Pro.LbRes.Items.Count; $i++) { $r = $script:Pro.LbRes.Items[$i].R; $n = @(Get-GVersoes $r.Ctx $r.Rel).Count; if ($n -gt $mais) { $mais = $n; $script:Pro.LbRes.SelectedIndex = $i } }
         Save-Captura $Janela 'procurar'
+        # verificações (o teste das telas lê verificacoes.txt): busca por nome mostra quantas versões há
+        $script:Pro.RbNome.Checked = $true; $script:Pro.TBusca.Text = 'contrato'; Start-Busca
+        Wait-Ate { -not $script:Pro.Busca } 30
+        Add-Verificacao 'busca por nome diz quantas versões' (@($script:Pro.LbRes.Items | Where-Object { $_.L3 -match '\d+ versões guardadas' }).Count -gt 0) "$(@($script:Pro.LbRes.Items | ForEach-Object { $_.L3 }) -join ' | ')"
         Show-Tela 'Apagados'; Wait-Ate { -not $script:Apa.Carga } 30; Save-Captura $Janela 'apagados'
+        $lb = $script:Apa.Lb
+        $grupos = @(for ($i = 0; $i -lt $lb.Items.Count; $i++) { if ($lb.Items[$i].Tipo -eq 'Grupo') { $i } })
+        if ($grupos.Count -ge 2) {
+            $lb.SelectedIndex = $grupos[1] + 1; $lb.SelectedIndex = $grupos[1]
+            Add-Verificacao 'seta para cima pula o título do grupo' ($lb.SelectedIndex -eq $grupos[1] - 1) "ficou em $($lb.SelectedIndex)"
+        } else { Add-Verificacao 'seta para cima pula o título do grupo' $false "só $($grupos.Count) grupo(s)" }
+        $antes = $lb.Items.Count; $esperado = $antes - 1 - [int]($antes -lt 3 -or $lb.Items[2].Tipo -eq 'Grupo')
+        Remove-LinhaApagado $lb.Items[1]
+        Add-Verificacao 'recuperado sai da lista (e o título do grupo, se ficou vazio)' ($lb.Items.Count -eq $esperado) "$antes → $($lb.Items.Count)"
+        $tm = New-Object Windows.Forms.Timer; $tm.Interval = 400
+        $tm.Add_Tick({
+            $this.Stop(); $f = @([Windows.Forms.Application]::OpenForms)[-1]
+            if ($f -eq $Janela) { Add-Verificacao 'confirmação abriu' $false ''; return }
+            Save-Captura $f 'confirmar'
+            Add-Verificacao 'Enter escolhe a opção segura' ($f.AcceptButton.Text -eq 'Cancelar') "Enter = $($f.AcceptButton.Text)"
+            $f.Close()
+        })
+        $tm.Start()
+        [void](Show-Dialogo 'Apagar de vez 3 arquivo(s) (1,2 MB)?' 'Eles saem do backup para sempre. Isso não tem volta.' @('Apagar de vez', 'Cancelar') 'Alerta' -Perigo)
+        $tm.Dispose()
         Show-Tutorial
         [void](Show-Assistente $null)
         Close-App
@@ -1745,6 +1823,7 @@ if ($Captura) {
 }
 
 # ═════════════════════════ início ═════════════════════════
+try { Clear-VersoesAbertas } catch { }
 $Timer.Start()
 Show-AvisoVersaoNova
 Show-Tela 'Inicio'

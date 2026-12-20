@@ -345,6 +345,14 @@ Teste 'Disco reconhecido pela identidade, não pela letra' {
     Igual '' "$(Resolve-GBase $p)" 'disco ausente'
 }
 
+Teste 'Disco: lista de discos guardada e desatualizada não engana' {
+    # Cartão trocado no leitor: a letra é a mesma, mas o disco é outro. A lista guardada ainda aponta o disco antigo.
+    $falso = '\\?\Volume{11111111-1111-1111-1111-111111111111}\'
+    & (Get-Module Guardiao) { param($f) $script:CacheVolumes = @{ 'C:\' = $f }; $script:CacheVolumesEm = Get-Date; $script:CacheVolumesLetras = [Environment]::GetLogicalDrives() -join ',' } $falso
+    $p = New-GPerfil; $p.Id = 'teste-cache'; $p.DestinoVolumeId = $falso; $p.DestinoUltimaLetra = ''; $p.DestinoPasta = 'guardiao-nao-existe'
+    Igual '' "$(Resolve-GBase $p)" 'o disco que não está conectado não é confundido com o que está na mesma letra'
+}
+
 Write-Host "`nBusca" -ForegroundColor Cyan
 Import-Module (Join-Path $programa 'Busca.psm1') -Force -DisableNameChecking -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -443,6 +451,46 @@ Teste 'Busca: Cancelar interrompe e disco ausente não quebra' {
     Igual 1 $e.Resultados.Count 'o outro backup continua'
 }
 
+Teste 'Busca: um erro aparece como erro, antes do fim' {
+    $a = New-Ambiente
+    $lix = "$($a.Destino)\Lixeira"; [IO.Directory]::CreateDirectory($lix) | Out-Null
+    $eu = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls $lix /deny "*${eu}:(RD)" | Out-Null   # a lixeira existe, mas não pode ser lida
+    try {
+        $e = New-EstadoBusca
+        $lancou = $false
+        try { Search-GArquivos @(New-AlvoBusca $a 'Documentos') 'contrato' 'Nome' $e } catch { $lancou = $true }
+        Afirmar (-not $lancou) 'a busca não quebra quem chamou'
+        Afirmar ("$($e.Erro)") "o motivo fica registrado: <$($e.Erro)>"
+        Afirmar $e.Fim 'termina'
+    } finally { & icacls $lix /remove:d "*$eu" | Out-Null }
+}
+
+Teste 'Busca: resultado diz quantas versões estão guardadas' {
+    $a = New-Ambiente
+    $rel = 'Casa\recibo.txt'
+    Escrever (Get-GCaminhoAtual $a.Ctx $rel) 'agora'
+    Escrever "$(Get-GPastaVersoes $a.Ctx $rel)\$((Get-Date).AddDays(-2).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'antes'
+    Escrever "$(Get-GPastaVersoes $a.Ctx $rel)\$((Get-Date).AddDays(-5).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'bem antes'
+    $e = New-EstadoBusca
+    Search-GArquivos @(New-AlvoBusca $a 'Documentos') 'recibo' 'Nome' $e
+    Igual 3 $e.Resultados[0].Versoes 'a de agora e duas anteriores'
+}
+
+Teste 'Busca: arquivo recuperado sai da lista de apagados' {
+    $a = New-Ambiente
+    $lix = Get-GCaminhoLixeira $a.Ctx 'Cartas\carta.txt' (Get-Date).AddDays(-1)
+    Escrever $lix 'texto da carta'
+    Escrever (Get-GCaminhoLixeira $a.Ctx 'Cartas\outra.txt' (Get-Date).AddDays(-1)) 'apagada de verdade'
+    Igual 2 @(Get-GApagados @(New-AlvoBusca $a 'Documentos') '').Count 'dois apagados'
+    [void](Restore-GArquivo $a.Ctx 'Cartas\carta.txt' $lix)
+    $l = @(Get-GApagados @(New-AlvoBusca $a 'Documentos') '')
+    Igual 1 $l.Count 'o recuperado não aparece mais como apagado'
+    Igual 'Cartas\outra.txt' $l[0].Rel 'o outro continua'
+    Escrever "$($a.Origem)\Cartas\carta.txt" 'outro texto, mesmo nome'
+    Igual 2 @(Get-GApagados @(New-AlvoBusca $a 'Documentos') '').Count 'se lá tem outro arquivo com o mesmo nome, o apagado volta a aparecer'
+}
+
 Teste 'Busca: apagados e pastas' {
     $a = New-Ambiente
     $d1 = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd'); $d9 = (Get-Date).AddDays(-9).ToString('yyyy-MM-dd')
@@ -493,7 +541,9 @@ Teste 'Interface: todas as telas abrem e desenham sem erro' {
     $falhas = "$dados\logs\interface-falhas.log"
     Afirmar (-not (Test-Path $falhas)) "nenhum erro na interface: $(if (Test-Path $falhas) { (Get-Content $falhas -TotalCount 3) -join ' ' })"
     Igual 0 $p.ExitCode 'código de saída'
-    foreach ($n in 'inicio', 'configuracoes', 'procurar', 'apagados', 'tutorial-1', 'assistente-1', 'assistente-2', 'assistente-3', 'assistente-4') { Afirmar (Test-Path "$telas\$n.png") "imagem $n.png" }
+    foreach ($n in 'inicio', 'configuracoes', 'procurar', 'apagados', 'confirmar', 'tutorial-1', 'assistente-1', 'assistente-2', 'assistente-3', 'assistente-4') { Afirmar (Test-Path "$telas\$n.png") "imagem $n.png" }
+    $v = @(Get-Content "$telas\verificacoes.txt" -Encoding UTF8)
+    Igual 4 @($v | Where-Object { $_ -like 'ok:*' }).Count "verificações na janela: $($v -join ' / ')"
 }
 
 Write-Host "`nAtualização automática" -ForegroundColor Cyan

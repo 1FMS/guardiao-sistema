@@ -715,6 +715,11 @@ function Resolve-GBase($perfil) {
     $vols = Get-GVolumes
     $letra = $null
     foreach ($k in $vols.Keys) { if ($vols[$k] -eq $perfil.DestinoVolumeId) { $letra = $k; break } }
+    if ($letra) {
+        # A lista guardada pode estar velha (cartão trocado no leitor, mesma letra): confirma com a lista de agora.
+        $agora = Get-GVolumes -SemCache
+        if ($agora[$letra] -ne $perfil.DestinoVolumeId) { $letra = $null; foreach ($k in $agora.Keys) { if ($agora[$k] -eq $perfil.DestinoVolumeId) { $letra = $k; break } } }
+    }
     if (-not $letra) { return $null }
     $perfil.DestinoUltimaLetra = $letra
     ($letra + $pasta).TrimEnd('\')

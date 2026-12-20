@@ -100,7 +100,7 @@ PROCURAR UM ARQUIVO E VER AS VERSÕES
 2. Escolha "pelo nome do arquivo" ou "por palavras dentro do texto". A busca por texto lê
    documentos do Word (.docx e .doc), do LibreOffice (.odt), RTF e arquivos de texto; não lê
    PDF. Ela procura só na hora, sem deixar o computador lento no resto do tempo; o botão
-   "Parar" interrompe.
+   "Parar" interrompe na hora. Cada arquivo encontrado diz quantas versões estão guardadas.
 3. Clique no arquivo. Do lado direito aparecem todas as versões guardadas, a mais nova em cima
    ("Hoje, às 10:12", "Ontem, às 16:40", …).
 4. Escolha a versão e clique em:
@@ -115,12 +115,16 @@ ARQUIVOS APAGADOS
 -----------------
 Quando você apaga um arquivo no computador, ele continua guardado no backup. Na tela inicial,
 clique em "Arquivos apagados": a lista mostra os apagados esta semana e os de antes, com o
-lugar onde cada um estava. Clique em "Recuperar" e ele volta para a mesma pasta. Se já existir
-um arquivo com esse nome lá, o Guardião pergunta antes de trocar (e guarda o de lá no backup).
+lugar onde cada um estava. Clique em "Recuperar" e ele volta para a mesma pasta (e sai da
+lista). Se já existir um arquivo com esse nome lá, o Guardião pergunta antes de trocar (e guarda
+o de lá no backup).
 
 Liberar espaço: se o disco de backup encher, o Guardião avisa e não apaga nada sozinho. Em
 "Liberar espaço…" você escolhe apagar de vez o que foi apagado há mais de 3 meses, 6 meses,
 1 ano ou 2 anos; ele mostra quantos arquivos e quanto espaço antes de confirmar.
+
+O que não tem volta aparece num botão vermelho, e a tecla Enter escolhe sempre a opção segura
+("Cancelar" ou "Voltar").
 
 
 CONFIGURAÇÕES
