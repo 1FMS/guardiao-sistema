@@ -790,6 +790,44 @@ function Start-GServico([string]$programa, [string]$dados) {
     Start-Process -FilePath $c.Exe -ArgumentList $c.Args -WindowStyle Hidden
 }
 
+# ───────────────────────── Identidade no Windows ─────────────────────────
+# Sem isto, a barra de tarefas e os avisos mostram "Windows PowerShell" (o programa que roda o Guardião).
+# A chamada ao Windows é montada na memória: não usa Add-Type nem grava DLL, que o Smart App Control bloquearia.
+$script:Shell32 = $null
+function Get-GShell32 {
+    if (-not $script:Shell32) {
+        $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'GuardiaoNativo'), 'Run')
+        $tb = $asm.DefineDynamicModule('GuardiaoNativo').DefineType('GuardiaoShell32', 'Public, Class')
+        foreach ($d in @(@('SetCurrentProcessExplicitAppUserModelID', [Type[]]@([string])), @('GetCurrentProcessExplicitAppUserModelID', [Type[]]@([IntPtr].MakeByRefType())))) {
+            $m = $tb.DefinePInvokeMethod($d[0], 'shell32.dll', 'Public, Static, PinvokeImpl', 'Standard', [int], $d[1], 'Winapi', 'Unicode')
+            $m.SetImplementationFlags('PreserveSig')
+        }
+        $script:Shell32 = $tb.CreateType()
+    }
+    $script:Shell32
+}
+
+# Dá ao processo a identidade $id (a barra de tarefas mostra a janela com o escudo, e não junto do PowerShell)
+# e registra nome e ícone para os avisos. Chamar antes de abrir qualquer janela. $true se deu certo.
+function Set-GIdentidadeApp([string]$id, [string]$icone) {
+    try {
+        $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Classes\AppUserModelId\$id")
+        try {
+            if ($k.GetValue('DisplayName') -ne 'Guardião de Arquivos') { $k.SetValue('DisplayName', 'Guardião de Arquivos') }
+            if ($k.GetValue('IconUri') -ne $icone) { $k.SetValue('IconUri', $icone) }
+        } finally { $k.Dispose() }
+    } catch { }
+    try { (Get-GShell32)::SetCurrentProcessExplicitAppUserModelID($id) -eq 0 } catch { $false }
+}
+function Get-GIdentidadeApp {
+    $p = [IntPtr]::Zero
+    if ((Get-GShell32)::GetCurrentProcessExplicitAppUserModelID([ref]$p) -ne 0) { return $null }
+    try { [Runtime.InteropServices.Marshal]::PtrToStringUni($p) } finally { [Runtime.InteropServices.Marshal]::FreeCoTaskMem($p) }
+}
+function Remove-GIdentidadeApp([string]$id) {
+    try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("Software\Classes\AppUserModelId\$id", $false) } catch { }
+}
+
 function Get-GNomeMutex([string]$prefixo, [string]$dados) {
     $md5 = [Security.Cryptography.MD5]::Create()
     $h = [BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($dados.ToLowerInvariant().TrimEnd('\')))).Replace('-', '').Substring(0, 16)

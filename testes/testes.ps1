@@ -546,6 +546,22 @@ Teste 'Interface: todas as telas abrem e desenham sem erro' {
     Igual 4 @($v | Where-Object { $_ -like 'ok:*' }).Count "verificações na janela: $($v -join ' / ')"
 }
 
+Teste 'Interface: aparece como Guardião, não como PowerShell' {
+    # num processo separado: a identidade vale para o processo inteiro
+    $ico = Join-Path $programa 'guardiao.ico'
+    $cmd = "Import-Module '$programa\Guardiao.psm1' -DisableNameChecking; [void](Set-GIdentidadeApp 'Guardiao.Teste' '$ico'); Get-GIdentidadeApp"
+    try {
+        $id = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command $cmd
+        Igual 'Guardiao.Teste' "$id".Trim() 'identidade do processo no Windows (barra de tarefas)'
+        $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\AppUserModelId\Guardiao.Teste')
+        Afirmar $k 'nome e ícone registrados para os avisos'
+        Igual 'Guardião de Arquivos' $k.GetValue('DisplayName') 'nome nos avisos'
+        Igual $ico $k.GetValue('IconUri') 'ícone nos avisos'
+        $k.Dispose()
+    } finally { Remove-GIdentidadeApp 'Guardiao.Teste' }
+    Afirmar (-not [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\AppUserModelId\Guardiao.Teste')) 'desinstalar remove o registro'
+}
+
 Write-Host "`nAtualização automática" -ForegroundColor Cyan
 Teste 'Atualização: escolhe a versão publicada mais nova' {
     Igual '1.2.0' (ConvertTo-GVersao 'v1.2.0') 'tag com v'

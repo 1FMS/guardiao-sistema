@@ -36,6 +36,8 @@ if (-not $Captura) {
     if (-not $dono) { if (-not $Bandeja) { [void]$evMostrar.Set() }; exit 0 }
 }
 
+# Aparecer como "Guardião de Arquivos", com o escudo, e não como Windows PowerShell (antes de abrir qualquer janela).
+if (-not $Captura) { [void](Set-GIdentidadeApp 'Guardiao.Arquivos' (Join-Path $PSScriptRoot 'guardiao.ico')) }
 [Windows.Forms.Application]::EnableVisualStyles()
 # Erro inesperado dentro de um clique ou desenho: registra e segue, sem a janela técnica do Windows.
 [Windows.Forms.Application]::SetUnhandledExceptionMode('CatchException')

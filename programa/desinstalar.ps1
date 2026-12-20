@@ -18,6 +18,7 @@ while ((Test-GServicoAtivo $Dados) -and (Get-Date) -lt $fim) { Start-Sleep -Mill
 foreach ($q in 'Servico', 'Bandeja', 'Atualizacao') { Unregister-ScheduledTask -TaskName (Get-GNomeTarefa $q) -Confirm:$false -ErrorAction SilentlyContinue }
 foreach ($lnk in @(([Environment]::GetFolderPath('Programs') + "\$nome.lnk"), ([Environment]::GetFolderPath('Desktop') + "\$nome.lnk"))) { Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue }
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuardiaoDeArquivos' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-GIdentidadeApp 'Guardiao.Arquivos'
 
 $apagarDados = $Silencioso -eq $false -and [Windows.Forms.MessageBox]::Show("Apagar também as configurações e os registros do $nome?`n`n(Escolha Não se pretende instalar de novo e manter a lista de backups.)", $nome, 'YesNo', 'Question') -eq 'Yes'
 # O script não consegue apagar a própria pasta enquanto roda: um cmd apaga logo depois.

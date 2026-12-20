@@ -73,7 +73,7 @@ No disco de backup, tudo fica em pastas normais, que podem ser abertas sem o pro
 .\testes\testes.ps1
 ```
 
-São 40 testes. Eles cobrem o motor (inclusive as regras de apagados e o *Liberar espaço*), a busca por nome e por texto, a interface (sintaxe, todas as telas abrindo e desenhando sem erro e verificações dentro da janela, como o Enter escolher a opção segura nas confirmações), a escolha de versão da atualização automática (e a recusa de pacotes ruins) e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, apagados, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias. Use `-SemServico` para pular o teste do serviço, que é o mais demorado.
+São 41 testes. Eles cobrem o motor (inclusive as regras de apagados e o *Liberar espaço*), a busca por nome e por texto, a interface (sintaxe, todas as telas abrindo e desenhando sem erro e verificações dentro da janela, como o Enter escolher a opção segura nas confirmações), a escolha de versão da atualização automática (e a recusa de pacotes ruins) e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, apagados, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias. Use `-SemServico` para pular o teste do serviço, que é o mais demorado.
 
 ## Publicar uma versão nova (atualiza todos os PCs)
 
