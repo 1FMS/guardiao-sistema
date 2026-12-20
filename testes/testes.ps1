@@ -326,6 +326,120 @@ Teste 'Disco reconhecido pela identidade, não pela letra' {
     Igual '' "$(Resolve-GBase $p)" 'disco ausente'
 }
 
+Write-Host "`nBusca" -ForegroundColor Cyan
+Import-Module (Join-Path $programa 'Busca.psm1') -Force -DisableNameChecking -ErrorAction SilentlyContinue
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+function New-Zip([string]$caminho, [hashtable]$entradas) {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($caminho)) | Out-Null
+    $z = [IO.Compression.ZipFile]::Open($caminho, 'Create')
+    try { foreach ($k in $entradas.Keys) { $w = New-Object IO.StreamWriter ($z.CreateEntry($k).Open()), (New-Object Text.UTF8Encoding $false); $w.Write($entradas[$k]); $w.Dispose() } }
+    finally { $z.Dispose() }
+}
+function New-Docx([string]$caminho, [string]$texto) {
+    New-Zip $caminho @{ 'word/document.xml' = "<?xml version=`"1.0`"?><w:document xmlns:w=`"x`"><w:body><w:p><w:r><w:t>$texto</w:t></w:r></w:p></w:body></w:document>" }
+}
+function New-AlvoBusca($a, [string]$nome) { @{ Nome = $nome; Ctx = $a.Ctx } }
+function New-EstadoBusca { [hashtable]::Synchronized(@{ Cancelar = $false; Lidos = 0; Total = 0; Resultados = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); Fim = $false }) }
+
+Teste 'Busca: normaliza acentos e maiúsculas' {
+    Igual 'cancao agua' (ConvertTo-GNormal 'Canção ÁGUA') 'normalizado'
+}
+
+Teste 'Busca: lê texto de docx, odt, txt, rtf e doc' {
+    $a = New-Ambiente; $d = $a.Raiz
+    New-Docx "$d\a.docx" 'Aluguel do Apartamento'
+    Afirmar ((Get-GTexto "$d\a.docx") -match 'Aluguel do Apartamento') 'docx'
+    New-Zip "$d\b.odt" @{ 'content.xml' = '<office:document-content><text:p>aluguel &amp; condomínio</text:p></office:document-content>' }
+    Afirmar ((Get-GTexto "$d\b.odt") -match 'aluguel & condomínio') 'odt com entidade'
+    [IO.File]::WriteAllText("$d\c.txt", 'pão de queijo', [Text.Encoding]::Default)
+    Afirmar ((Get-GTexto "$d\c.txt") -match 'pão de queijo') 'txt ANSI'
+    [IO.File]::WriteAllText("$d\c8.txt", 'maçã', (New-Object Text.UTF8Encoding $false))
+    Afirmar ((Get-GTexto "$d\c8.txt") -match 'maçã') 'txt UTF-8 sem BOM'
+    [IO.File]::WriteAllText("$d\d.rtf", "{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator Word;}cl\'e1usula \b aluguel\b0 \u231?a}", [Text.Encoding]::ASCII)
+    $rtf = Get-GTexto "$d\d.rtf"
+    Afirmar ($rtf -match 'cláusula aluguel') "rtf: <$rtf>"
+    Afirmar ($rtf -match 'ça') 'rtf \u'
+    Afirmar ($rtf -notmatch 'Arial|generator') 'rtf sem tabela de fontes'
+    $r = New-Object Random 7; $lixo = New-Object byte[] 3000; $r.NextBytes($lixo)
+    $doc = [byte[]]($lixo + [Text.Encoding]::Unicode.GetBytes('reajuste anual do contrato') + $lixo)
+    [IO.File]::WriteAllBytes("$d\e.doc", $doc)
+    Afirmar ((Get-GTexto "$d\e.doc") -match 'reajuste anual') 'doc antigo (UTF-16)'
+    [IO.File]::WriteAllText("$d\f.docx", 'não sou zip')
+    Afirmar ($null -eq (Get-GTexto "$d\f.docx")) 'docx inválido → nada, sem erro'
+    Afirmar ($null -eq (Get-GTexto "$d\c.txt" 3)) 'maior que o limite → nada'
+    Afirmar ($null -eq (Get-GTexto "$d\foto.jpg")) 'tipo sem texto → nada'
+}
+
+Teste 'Busca: trecho exige todas as palavras' {
+    $t = Find-GTrecho 'O valor do aluguel do apartamento será reajustado em março.' 'apartamento ALUGUEL'
+    Afirmar ($t -match 'aluguel do apartamento') "trecho: <$t>"
+    Afirmar ($null -eq (Find-GTrecho 'O valor do aluguel do apartamento' 'aluguel casa')) 'falta uma palavra'
+    Afirmar ((Find-GTrecho 'Reajuste em março' 'marco') -match 'março') 'sem acento acha com acento'
+    $longo = ('palavra ' * 100) + 'alvo ' + ('fim ' * 100)
+    $t = Find-GTrecho $longo 'alvo'
+    Afirmar ($t.Length -le 100 -and $t.StartsWith('…') -and $t.EndsWith('…')) "trecho curto com reticências: <$t>"
+}
+
+Teste 'Busca: por nome em dois backups e na lixeira' {
+    $a = New-Ambiente; $b = New-Ambiente
+    Escrever "$($a.Destino)\Atual\Pasta\Contrato Canção.docx" 'x'
+    $dia = (Get-Date).AddDays(-3).ToString('yyyy-MM-dd')
+    Escrever "$($b.Destino)\Lixeira\$dia\velho\contrato b.pdf" 'y'
+    Escrever "$($b.Destino)\Atual\outro.txt" 'z'
+    $e = New-EstadoBusca
+    Search-GArquivos @((New-AlvoBusca $a 'Documentos'), (New-AlvoBusca $b 'Dropbox')) 'CONTRATO cancao' 'Nome' $e
+    Igual 1 $e.Resultados.Count 'só o que tem as duas palavras no nome'
+    $e = New-EstadoBusca
+    Search-GArquivos @((New-AlvoBusca $a 'Documentos'), (New-AlvoBusca $b 'Dropbox')) 'CONTRATO' 'Nome' $e
+    Igual 2 $e.Resultados.Count 'dois resultados'
+    Afirmar $e.Fim 'terminou'
+    $lix = @($e.Resultados | Where-Object { $_.Lixeira })[0]
+    Igual 'Dropbox' $lix.Backup 'backup do apagado'
+    Igual 'velho\contrato b.pdf' $lix.Rel 'caminho original'
+    Igual (Get-Date).AddDays(-3).Date $lix.ApagadoEm 'data em que foi apagado'
+    Igual 'Pasta\Contrato Canção.docx' @($e.Resultados | Where-Object { -not $_.Lixeira })[0].Rel 'atual'
+}
+
+Teste 'Busca: por texto com trecho' {
+    $a = New-Ambiente
+    New-Docx "$($a.Destino)\Atual\Casa\recibo.docx" 'recibo do aluguel de março'
+    New-Docx "$($a.Destino)\Atual\Casa\outro.docx" 'nada a ver'
+    $e = New-EstadoBusca
+    Search-GArquivos @(New-AlvoBusca $a 'Documentos') 'aluguel marco' 'Texto' $e
+    Igual 1 $e.Resultados.Count 'um resultado'
+    Afirmar ($e.Resultados[0].Trecho -match 'aluguel') 'trecho'
+    Igual 2 $e.Lidos 'leu os dois'
+}
+
+Teste 'Busca: Cancelar interrompe e disco ausente não quebra' {
+    $a = New-Ambiente
+    Escrever "$($a.Destino)\Atual\contrato.txt" 'x'
+    $e = New-EstadoBusca; $e.Cancelar = $true
+    Search-GArquivos @(New-AlvoBusca $a 'Documentos') 'contrato' 'Nome' $e
+    Igual 0 $e.Resultados.Count 'cancelado antes'
+    Afirmar $e.Fim 'termina mesmo cancelado'
+    $sem = New-Ambiente; $sem.Ctx.Base = "$($sem.Raiz)\nao-existe"
+    $e = New-EstadoBusca
+    Search-GArquivos @((New-AlvoBusca $sem 'Sumido'), (New-AlvoBusca $a 'Documentos')) 'contrato' 'Nome' $e
+    Igual 1 $e.Resultados.Count 'o outro backup continua'
+}
+
+Teste 'Busca: apagados e pastas' {
+    $a = New-Ambiente
+    $d1 = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd'); $d9 = (Get-Date).AddDays(-9).ToString('yyyy-MM-dd')
+    Escrever "$($a.Destino)\Lixeira\$d9\antigo.txt" 'a'
+    Escrever "$($a.Destino)\Lixeira\$d1\Docs\carta (1).docx" 'b'
+    $l = @(Get-GApagados @(New-AlvoBusca $a 'Documentos') '')
+    Igual 2 $l.Count 'dois apagados'
+    Igual 'Docs\carta.docx' $l[0].Rel 'mais recente primeiro, sem o (1)'
+    Igual 1 @(Get-GApagados @(New-AlvoBusca $a 'Documentos') 'ANTIGO').Count 'filtra pelo nome'
+    Escrever "$($a.Destino)\Atual\b.txt" 'b'; Escrever "$($a.Destino)\Atual\Zeta\c.txt" 'c'
+    $p = @(Get-GPasta $a.Ctx '')
+    Igual 'Zeta' $p[0].Nome 'pasta primeiro'
+    Afirmar $p[0].EhPasta 'é pasta'
+    Igual 'Zeta\c.txt' @(Get-GPasta $a.Ctx 'Zeta')[0].Rel 'dentro da pasta'
+}
+
 Write-Host "`nAtualização automática" -ForegroundColor Cyan
 Teste 'Atualização: escolhe a versão publicada mais nova' {
     Igual '1.2.0' (ConvertTo-GVersao 'v1.2.0') 'tag com v'
@@ -362,7 +476,7 @@ Teste 'Atualização: configuração liga/desliga e pacote ruim não é instalad
     Igual 1 $LASTEXITCODE 'pacote incompleto recusado'
     Afirmar ((Ler "$dados\atualizacao.json") -match 'incompleto') 'motivo registrado'
     # pacote com erro de sintaxe
-    foreach ($f in 'servico.ps1', 'guardiao.ps1', 'Guardiao.psm1', 'atualizar.ps1') { Escrever "$($a.Raiz)\pct2\x\programa\$f" "'ok'" }
+    foreach ($f in 'servico.ps1', 'guardiao.ps1', 'Guardiao.psm1', 'Busca.psm1', 'atualizar.ps1') { Escrever "$($a.Raiz)\pct2\x\programa\$f" "'ok'" }
     Escrever "$($a.Raiz)\pct2\x\instalar.ps1" "Write-Host 'INSTALOU'; if ("
     Compress-Archive -Path "$($a.Raiz)\pct2\*" -DestinationPath "$($a.Raiz)\sintaxe.zip"
     & $ps -NoProfile -ExecutionPolicy Bypass -File $atualizar -Dados $dados -Zip "$($a.Raiz)\sintaxe.zip" -Versao 9.0.0

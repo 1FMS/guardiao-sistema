@@ -65,7 +65,7 @@ try {
     $inst = Get-ChildItem -LiteralPath $pasta -Recurse -Filter 'instalar.ps1' | Sort-Object { $_.FullName.Length } | Select-Object -First 1
     if (-not $inst) { throw 'o pacote não tem instalar.ps1' }
     $raiz = $inst.DirectoryName
-    foreach ($f in 'servico.ps1', 'guardiao.ps1', 'Guardiao.psm1', 'atualizar.ps1') {
+    foreach ($f in 'servico.ps1', 'guardiao.ps1', 'Guardiao.psm1', 'Busca.psm1', 'atualizar.ps1') {
         if (-not (Test-Path -LiteralPath "$raiz\programa\$f")) { throw "o pacote está incompleto (falta programa\$f)" }
     }
     foreach ($f in Get-ChildItem -LiteralPath $raiz -Recurse -Filter '*.ps*1') {
