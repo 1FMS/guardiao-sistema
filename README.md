@@ -15,6 +15,18 @@ Backup sincronizado **em tempo real** de qualquer pasta, ou de um disco inteiro,
 
 ## Instalar
 
+### Com um comando (recomendado)
+
+Abra o **PowerShell** (menu Iniciar › digite *PowerShell*), cole e tecle Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/1FMS/guardiao-sistema/main/instalar-online.ps1 | iex
+```
+
+Ele baixa a versão mais nova daqui do GitHub e abre o instalador, que pergunta antes de instalar. Não precisa ser administrador. Depois, o assistente **Novo backup** abre na primeira vez. O mesmo comando serve para reinstalar ou atualizar na hora.
+
+### Sem internet ou pelo pendrive
+
 1. Copie esta pasta para o computador (`git clone`, *Code › Download ZIP*, pendrive ou rede).
 2. Dê dois cliques em **`Instalar.cmd`** e responda *Sim*.
 3. O assistente **Novo backup** abre na primeira vez.
@@ -70,6 +82,7 @@ No Guardião, o menu do ícone tem **Procurar atualização agora**, e a opção
 
 ```
 Instalar.cmd, instalar.ps1     instalação
+instalar-online.ps1            instalação por um comando (baixa do GitHub)
 programa/                      o que é instalado
 testes/                        testes automatizados
 ferramentas/                   migração dos scripts antigos (SyncD) para o Guardião

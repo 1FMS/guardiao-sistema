@@ -7,13 +7,22 @@ Backup sincronizado em tempo real de qualquer pasta (ou de um disco inteiro) par
 
 INSTALAR
 --------
+Com um comando: abra o PowerShell (menu Iniciar > digite PowerShell), cole a linha abaixo e
+tecle Enter. Ele baixa a versão mais nova do GitHub e abre o instalador.
+
+  irm https://raw.githubusercontent.com/1FMS/guardiao-sistema/main/instalar-online.ps1 | iex
+
+Ou pela pasta:
 1. Copie a pasta do Guardião para o computador (pendrive, rede ou git clone).
 2. Dê dois cliques em Instalar.cmd e responda "Sim".
-   - Não precisa de administrador.
-   - Ele passa a abrir sozinho com o Windows e ganha atalho no Menu Iniciar e na Área de Trabalho.
-3. Na primeira vez, o assistente "Novo backup" abre sozinho.
 
-Para atualizar: rode o Instalar.cmd da versão nova. Backups e configurações são mantidos.
+Nos dois casos:
+- Não precisa de administrador.
+- Ele passa a abrir sozinho com o Windows e ganha atalho no Menu Iniciar e na Área de Trabalho.
+- Na primeira vez, o assistente "Novo backup" abre sozinho.
+
+Para atualizar na hora: rode o mesmo comando, ou o Instalar.cmd da versão nova. Backups e
+configurações são mantidos. (Normalmente não precisa: ele se atualiza sozinho.)
 
 Requisitos: Windows 10 ou 11. Usa o PowerShell 5.1 e o .NET Framework que já vêm no Windows;
 nada precisa ser baixado.
