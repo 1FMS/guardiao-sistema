@@ -350,6 +350,24 @@ function Copy-GArquivo($ctx, [string]$rel, [switch]$JaFiltrado) {
     }
 }
 
+# Coloca uma cópia de $de no local original de $rel. Se já existe um arquivo lá, ele é guardado no backup antes;
+# se não der para guardá-lo (disco cheio, desconectado, arquivo travado…), nada é trocado e a função lança erro.
+function Restore-GArquivo($ctx, [string]$rel, [string]$de) {
+    $dest = Get-GCaminhoOrigem $ctx $rel
+    if ([IO.File]::Exists((ConvertTo-GLongo $dest))) {
+        $r = Copy-GArquivo $ctx $rel -JaFiltrado
+        if ($r -notin 'Copiado', 'JaAtualizado') {
+            $motivo = switch ($r) { 'SemEspaco' { 'o disco de backup está cheio' } 'DestinoAusente' { 'o disco de backup não está conectado' } 'Bloqueado' { 'o arquivo está aberto em outro programa' } default { "não foi possível copiá-lo ($r)" } }
+            throw "Já existe um arquivo com esse nome lá e ele não pôde ser guardado no backup antes: $motivo. Nada foi trocado."
+        }
+        (New-Object IO.FileInfo (ConvertTo-GLongo $dest)).IsReadOnly = $false
+    }
+    New-GPastaPai $dest
+    [IO.File]::Copy((ConvertTo-GLongo $de), (ConvertTo-GLongo $dest), $true); [IO.File]::SetLastWriteTime((ConvertTo-GLongo $dest), (Get-Date))
+    Write-GCtxLog $ctx "Recuperado: $rel"
+    ConvertTo-GCurto $dest
+}
+
 function Get-GVersoes($ctx, [string]$rel) {
     $lista = New-Object System.Collections.Generic.List[object]
     $a = New-Object IO.FileInfo (Get-GCaminhoAtual $ctx $rel)

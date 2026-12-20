@@ -157,8 +157,16 @@ function Get-GArquivosDe([string]$raiz) {
     try { foreach ($f in [IO.Directory]::EnumerateFiles($raiz, '*', 'AllDirectories')) { if (-not $f.EndsWith('.guardiao-tmp')) { $f } } } catch { }
 }
 
-# Caminho na lixeira → caminho original (tira o " (1)" que evita sobrescrever).
-function Get-GRelOriginal([string]$raiz, [string]$arq) { (Get-GRelativo $raiz $arq) -replace ' \(\d+\)(?=\.[^.\\]*$|$)', '' }
+# Caminho na lixeira → caminho original. Quando o mesmo nome é apagado duas vezes no dia, o motor guarda o segundo
+# como "nome (2).ext" ao lado do primeiro: só nesse caso o " (n)" sai. Um "Foto (1).jpg" de verdade fica como está.
+function Get-GRelOriginal([string]$raiz, [string]$arq) {
+    $rel = Get-GRelativo $raiz $arq
+    $m = [regex]::Match($rel, ' \((\d+)\)(?=\.[^.\\]*$|$)')
+    if (-not $m.Success -or [int]$m.Groups[1].Value -lt 2) { return $rel }
+    $sem = $rel.Remove($m.Index, $m.Length)
+    $irmao = (ConvertTo-GLongo $raiz.TrimEnd('\')) + '\' + $sem
+    if ([IO.File]::Exists($irmao) -or [IO.Directory]::Exists($irmao)) { $sem } else { $rel }
+}
 
 function New-GResultado($alvo, $r, [string]$arq, [string]$trecho) {
     [pscustomobject]@{

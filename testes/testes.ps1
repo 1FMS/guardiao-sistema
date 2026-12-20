@@ -256,6 +256,25 @@ Teste 'Versões: 0 dias guarda para sempre, respeitando o limite' {
     Igual 10 (New-GPerfil).MaxVersoes 'padrão: 10 versões'
 }
 
+Teste 'Recuperar: guarda antes o arquivo que está lá, ou não troca nada' {
+    $a = New-Ambiente
+    $ontem = (Get-Date).AddDays(-1)
+    Escrever "$($a.Origem)\Docs\carta.txt" 'NOVA'                       # ainda não foi para o backup
+    $lix = Get-GCaminhoLixeira $a.Ctx 'Docs\carta.txt' $ontem; Escrever $lix 'VELHA'
+    $a.Ctx.MargemEspaco = 1PB                                           # disco de backup "cheio"
+    $erro = $null; try { [void](Restore-GArquivo $a.Ctx 'Docs\carta.txt' $lix) } catch { $erro = $_ }
+    Afirmar $erro 'recusa quando não consegue guardar o que está lá'
+    Igual 'NOVA' (Ler "$($a.Origem)\Docs\carta.txt") 'o arquivo de lá não foi trocado'
+    $a.Ctx.MargemEspaco = 0
+    $d = Restore-GArquivo $a.Ctx 'Docs\carta.txt' $lix
+    Igual "$($a.Origem)\Docs\carta.txt" $d 'devolve o caminho recuperado'
+    Igual 'VELHA' (Ler $d) 'recuperado'
+    Igual 'NOVA' (Ler "$($a.Destino)\Atual\Docs\carta.txt") 'o de lá ficou guardado no backup'
+    Afirmar (Existe $lix) 'o apagado continua na lixeira (copiar, não mover)'
+    $r2 = Restore-GArquivo $a.Ctx 'Novo\nada.txt' $lix
+    Igual 'VELHA' (Ler $r2) 'recupera para pasta que não existe mais'
+}
+
 Teste 'Liberar espaço: resumo e apagar antes da data' {
     $a = New-Ambiente @{ RegraApagados = 'Sempre' }
     $antigo = (Get-Date).AddDays(-400).ToString('yyyy-MM-dd'); $recente = (Get-Date).AddDays(-10).ToString('yyyy-MM-dd')
@@ -428,10 +447,14 @@ Teste 'Busca: apagados e pastas' {
     $a = New-Ambiente
     $d1 = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd'); $d9 = (Get-Date).AddDays(-9).ToString('yyyy-MM-dd')
     Escrever "$($a.Destino)\Lixeira\$d9\antigo.txt" 'a'
-    Escrever "$($a.Destino)\Lixeira\$d1\Docs\carta (1).docx" 'b'
+    Escrever "$($a.Destino)\Lixeira\$d1\Docs\carta.docx" 'b'
+    Escrever "$($a.Destino)\Lixeira\$d1\Docs\carta (2).docx" 'b2'
+    Escrever "$($a.Destino)\Lixeira\$d1\Fotos\Foto (1).jpg" 'f'
     $l = @(Get-GApagados @(New-AlvoBusca $a 'Documentos') '')
-    Igual 2 $l.Count 'dois apagados'
-    Igual 'Docs\carta.docx' $l[0].Rel 'mais recente primeiro, sem o (1)'
+    Igual 4 $l.Count 'quatro apagados'
+    Igual 'antigo.txt' $l[3].Rel 'mais recente primeiro'
+    Igual 2 @($l | Where-Object { $_.Rel -eq 'Docs\carta.docx' }).Count 'o (2) de um nome repetido volta ao nome original'
+    Igual 1 @($l | Where-Object { $_.Rel -eq 'Fotos\Foto (1).jpg' }).Count 'um (1) de verdade no nome fica como está'
     Igual 1 @(Get-GApagados @(New-AlvoBusca $a 'Documentos') 'ANTIGO').Count 'filtra pelo nome'
     Escrever "$($a.Destino)\Atual\b.txt" 'b'; Escrever "$($a.Destino)\Atual\Zeta\c.txt" 'c'
     $p = @(Get-GPasta $a.Ctx '')

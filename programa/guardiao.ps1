@@ -387,10 +387,25 @@ function Get-TextoTipos($p) {
 }
 
 # Item de lista: um objeto com os dados e um texto que o leitor de tela fala.
+$ToStringFalado = { $this.Falado }
 function New-ItemLista([hashtable]$dados, [string]$falado) {
+    $dados.Falado = $falado
     $o = [pscustomobject]$dados
-    $o | Add-Member -MemberType ScriptMethod -Name ToString -Value ([scriptblock]::Create("'" + ($falado -replace "'", "''") + "'")) -Force
+    $o | Add-Member -MemberType ScriptMethod -Name ToString -Value $ToStringFalado -Force
     $o
+}
+
+# Buscas em segundo plano que ainda não terminaram quando deixaram de interessar: o relógio de 2 s as fecha depois.
+$script:TarefasSoltas = New-Object System.Collections.Generic.List[object]
+function Close-Tarefa($t) {
+    if (-not $t -or -not $t.PS) { return }
+    if ($t.H.IsCompleted) { try { [void]$t.PS.EndInvoke($t.H) } catch { }; $t.PS.Dispose() } else { $script:TarefasSoltas.Add($t) }
+}
+function Clear-TarefasSoltas {
+    for ($i = $script:TarefasSoltas.Count - 1; $i -ge 0; $i--) {
+        $t = $script:TarefasSoltas[$i]
+        if ($t.H.IsCompleted) { try { [void]$t.PS.EndInvoke($t.H) } catch { }; $t.PS.Dispose(); $script:TarefasSoltas.RemoveAt($i) }
+    }
 }
 
 # ═════════════════════════ janela principal e navegação ═════════════════════════
@@ -661,7 +676,7 @@ function Update-ModoBusca {
 
 function Stop-Busca {
     $b = $script:Pro.Busca
-    if ($b) { $b.Estado.Cancelar = $true; try { if ($b.H.IsCompleted) { $b.PS.Dispose() } } catch { } }
+    if ($b) { $b.Estado.Cancelar = $true; Close-Tarefa $b }
     $script:Pro.Busca = $null
 }
 
@@ -815,15 +830,6 @@ function Open-Versao {
         Start-Process -FilePath $c
     } catch { [void](Show-Dialogo 'Não foi possível abrir' "$((Get-GErroBase $_).Message)" @('OK') 'Alerta') }
 }
-# Coloca uma cópia de $de no local original; antes, guarda no backup a versão que está lá agora.
-function Restore-Arquivo($ctx, [string]$rel, [string]$de) {
-    $dest = Get-GCaminhoOrigem $ctx $rel
-    if ([IO.File]::Exists($dest)) { [void](Copy-GArquivo $ctx $rel); (New-Object IO.FileInfo $dest).IsReadOnly = $false }
-    New-GPastaPai $dest
-    [IO.File]::Copy($de, $dest, $true); [IO.File]::SetLastWriteTime($dest, (Get-Date))
-    Write-GCtxLog $ctx "Recuperado pela interface: $rel"
-    $dest
-}
 function Restore-Versao {
     $e = Get-VersaoEscolhida; if (-not $e) { return }
     $nome = [IO.Path]::GetFileName($e.R.Rel)
@@ -835,7 +841,7 @@ function Restore-Versao {
     $data = $e.V.L1.Substring(0, 1).ToLower() + $e.V.L1.Substring(1)
     if ((Show-Dialogo "Colocar a versão de $data no lugar de ""$nome""?" $msg @('Recuperar', 'Cancelar') 'Pergunta') -ne 'Recuperar') { return }
     try {
-        $d = Restore-Arquivo $e.R.Ctx $e.R.Rel $e.V.Caminho
+        $d = Restore-GArquivo $e.R.Ctx $e.R.Rel $e.V.Caminho
         if ((Show-Dialogo 'Pronto! O arquivo foi recuperado.' "Ele está na pasta:`n$pasta" @('OK', 'Mostrar a pasta') 'Ok') -eq 'Mostrar a pasta') { Start-Process explorer.exe "/select,`"$(ConvertTo-GCurto $d)`"" }
         Show-Versoes
     } catch { [void](Show-Dialogo 'Não foi possível recuperar' "$((Get-GErroBase $_).Message)`n`nSe o arquivo estiver aberto em outro programa, feche-o e tente de novo." @('OK') 'Alerta') }
@@ -886,6 +892,7 @@ function Open-ItemPasta {
 
 # ═════════════════════════ tela: arquivos apagados ═════════════════════════
 $script:Apa = @{}
+$LimiteApagados = 500
 $AjudaApagados = "Quando você apaga um arquivo no computador, o Guardião guarda uma cópia aqui. Nada sai daqui sem você decidir.`n`nPara trazer um arquivo de volta, clique em ""Recuperar"" na linha dele. Ele volta para a pasta onde estava.`n`nSe o disco de backup ficar cheio, use ""Liberar espaço"" para apagar de vez o que foi apagado há muito tempo."
 function New-TelaApagados {
     $g = New-Moldura 'Arquivos apagados' 'Arquivos apagados' $AjudaApagados
@@ -918,11 +925,12 @@ function New-TelaApagados {
     $bLiberar.Add_Click({ Show-LiberarEspaco })
     $tm = New-Object Windows.Forms.Timer; $tm.Interval = 300; $tm.Add_Tick({ Update-CargaApagados }); $tm.Start(); $script:Apa.Timer = $tm
     Start-CargaApagados ''
-    @{ Painel = $g; Foco = $tBusca; AoSair = { if ($script:Apa.Timer) { $script:Apa.Timer.Stop(); $script:Apa.Timer.Dispose(); $script:Apa.Timer = $null } } }
+    @{ Painel = $g; Foco = $tBusca; AoSair = { Close-Tarefa $script:Apa.Carga; $script:Apa.Carga = $null; if ($script:Apa.Timer) { $script:Apa.Timer.Stop(); $script:Apa.Timer.Dispose(); $script:Apa.Timer = $null } } }
 }
 
 function Start-CargaApagados([string]$termo) {
     $a = $script:Apa
+    Close-Tarefa $a.Carga; $a.Carga = $null
     $a.Lb.Items.Clear(); $a.LStatus.Text = 'Carregando…'; $a.Termo = $termo
     $al = Get-Alvos; $a.Ausentes = $al.Ausentes
     if (-not $al.Alvos.Count) { $a.LStatus.Text = 'O disco de backup não está conectado. Conecte o disco para ver os arquivos apagados.'; $a.LResumo.Text = ''; $a.Carga = $null; return }
@@ -941,9 +949,11 @@ function Update-CargaApagados {
     $semana = (Get-Date).Date.AddDays(-7)
     $a.Lb.BeginUpdate(); $a.Lb.Items.Clear()
     $grupo = ''
-    [int64]$bytes = 0
+    [int64]$bytes = 0; $mostrados = 0
     foreach ($x in $lista) {
         $bytes += $x.Tamanho
+        if ($mostrados -ge $LimiteApagados) { continue }   # lista longa: só os mais recentes (a busca pelo nome acha o resto)
+        $mostrados++
         $gr = if ($x.ApagadoEm -ge $semana) { 'Apagados esta semana' } else { 'Apagados há mais tempo' }
         if ($gr -ne $grupo) { $grupo = $gr; [void]$a.Lb.Items.Add((New-ItemLista @{ Tipo = 'Grupo'; Nome = $gr } $gr)) }
         $nome = [IO.Path]::GetFileName($x.Rel)
@@ -955,7 +965,8 @@ function Update-CargaApagados {
     $a.LStatus.Text = $(if ($erro) { "Não foi possível ler os arquivos apagados: $erro" }
                         elseif ($a.Termo) { if ($n) { "Encontramos $n arquivo(s) apagado(s) com esse nome." } else { 'Nenhum arquivo apagado com esse nome.' } }
                         elseif ($n) { 'Clique em "Recuperar" para trazer um arquivo de volta para a pasta onde ele estava.' }
-                        else { 'Nenhum arquivo apagado guardado. Quando você apagar algo, ele aparece aqui.' }) + (Get-TextoAusentes $a.Ausentes)
+                        else { 'Nenhum arquivo apagado guardado. Quando você apagar algo, ele aparece aqui.' }) +
+                      $(if ($n -gt $LimiteApagados) { " Mostrando os $LimiteApagados mais recentes: escreva o nome para achar os outros." } else { '' }) + (Get-TextoAusentes $a.Ausentes)
     if (-not $a.Termo) { $a.LResumo.Text = if ($n) { "$(Format-Numero $n) arquivo(s) apagado(s) guardado(s), ocupando $(Format-GTamanho $bytes)." } else { '' } }
     if ($a.Lb.Items.Count -gt 1) { $a.Lb.SelectedIndex = 1 }
 }
@@ -996,7 +1007,7 @@ function Restore-Apagado($it) {
         if ((Show-Dialogo "Já existe um arquivo chamado ""$($it.Nome)"" lá" "Trocar pelo que foi apagado? O de lá continua guardado no backup.`n`nPasta: $pasta" @('Trocar', 'Cancelar') 'Pergunta') -ne 'Trocar') { return }
     }
     try {
-        $d = Restore-Arquivo $x.Ctx $x.Rel $x.Caminho
+        $d = Restore-GArquivo $x.Ctx $x.Rel $x.Caminho
         if ((Show-Dialogo 'Pronto! O arquivo voltou.' """$($it.Nome)"" está de novo na pasta:`n$pasta" @('OK', 'Mostrar a pasta') 'Ok') -eq 'Mostrar a pasta') { Start-Process explorer.exe "/select,`"$(ConvertTo-GCurto $d)`"" }
     } catch { [void](Show-Dialogo 'Não foi possível recuperar' "$((Get-GErroBase $_).Message)`n`nSe houver um arquivo com esse nome aberto em outro programa, feche-o e tente de novo." @('OK') 'Alerta') }
 }
@@ -1350,7 +1361,7 @@ function Show-Assistente($existente) {
     if ($Captura) { $f.Add_Shown({ Invoke-CapturaAssistente }) }
     $dono = if ($Janela.Visible) { $Janela } else { $null }
     $r = if ($dono) { $f.ShowDialog($dono) } else { $f.ShowDialog() }
-    $tm.Stop(); $tm.Dispose()
+    $tm.Stop(); $tm.Dispose(); Close-Tarefa $script:Ass.Busca; $script:Ass.Busca = $null
     $res = if ($r -eq 'OK') { $f.Tag } else { $null }
     $f.Dispose()
     $res
@@ -1358,6 +1369,7 @@ function Show-Assistente($existente) {
 
 function Start-BuscaDiscos {
     $A = $script:Ass
+    Close-Tarefa $A.Busca; $A.Busca = $null
     $A.LvDiscos.Items.Clear(); $A.LDiscos.Text = 'Procurando discos…'
     $ps = [powershell]::Create().AddScript({ param($m) Import-Module $m -DisableNameChecking; @(Get-GDiscos) }).AddArgument((Join-Path $Programa 'Guardiao.psm1'))
     $A.Busca = @{ PS = $ps; H = $ps.BeginInvoke() }
@@ -1641,6 +1653,7 @@ function Update-Tudo {
     $pausado = $script:Estado -and $script:Estado.PausadoAte
     $miRetomar.Visible = [bool]$pausado; $miPausar.Visible = -not $pausado
     Update-Atualizacao
+    Clear-TarefasSoltas
     if ($script:Estado) {
         foreach ($e in @($script:Estado.Perfis)) {
             $ant = $script:EstadoAnterior[$e.Id]
