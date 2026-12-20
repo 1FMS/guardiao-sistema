@@ -119,11 +119,15 @@ function New-GPerfil {
         Id = [guid]::NewGuid().ToString('N'); Nome = ''; Origem = ''
         DestinoVolumeId = ''; DestinoRotulo = ''; DestinoUltimaLetra = ''; DestinoPasta = ''
         Extensoes = @(); Exclusoes = @(); IgnorarSomenteNuvem = $false
-        MaxVersoes = 10; DiasVersoes = 90; DiasLixeira = 90; Ativo = $true
+        MaxVersoes = 10; DiasVersoes = 0; RegraApagados = 'Sempre'; DiasLixeira = 365; Ativo = $true
     }
 }
 
-function New-GConfig { [pscustomobject][ordered]@{ IniciarComWindows = $true; AtualizarAutomaticamente = $true; IntervaloVarreduraMinutos = 30; Perfis = @() } }
+function New-GConfig {
+    [pscustomobject][ordered]@{ IniciarComWindows = $true; AtualizarAutomaticamente = $true; IntervaloVarreduraMinutos = 30
+                                AvisarDiscoAusenteDias = 3; TamanhoLetra = 'Normal'; TutorialVisto = $false; Perfis = @() }
+}
+$script:TamanhosLetra = @('Normal', 'Grande', 'MuitoGrande')
 
 function ConvertTo-GPerfil($o) {
     $p = New-GPerfil
@@ -134,6 +138,9 @@ function ConvertTo-GPerfil($o) {
     $p.Exclusoes = @($p.Exclusoes | Where-Object { "$_".Trim() } | ForEach-Object { "$_" })
     foreach ($n in 'MaxVersoes', 'DiasVersoes', 'DiasLixeira') { $p.$n = [int]$p.$n }
     foreach ($n in 'IgnorarSomenteNuvem', 'Ativo') { $p.$n = [bool]$p.$n }
+    # Perfis de antes da 1.2 não têm a regra: passam a guardar os apagados para sempre (nunca "1 dia" por engano).
+    if ("$($p.RegraApagados)" -notin 'Sempre', 'Prazo' -or $null -eq $o.PSObject.Properties['RegraApagados']) { $p.RegraApagados = 'Sempre' }
+    if ($p.RegraApagados -eq 'Prazo' -and $p.DiasLixeira -le 0) { $p.RegraApagados = 'Sempre'; $p.DiasLixeira = 365 }
     $p
 }
 
@@ -148,6 +155,9 @@ function Read-GConfig([string]$arquivo) {
     if ($null -ne $o.IniciarComWindows) { $c.IniciarComWindows = [bool]$o.IniciarComWindows }
     if ($null -ne $o.AtualizarAutomaticamente) { $c.AtualizarAutomaticamente = [bool]$o.AtualizarAutomaticamente }
     if ($o.IntervaloVarreduraMinutos) { $c.IntervaloVarreduraMinutos = [int]$o.IntervaloVarreduraMinutos }
+    if ($null -ne $o.AvisarDiscoAusenteDias) { $c.AvisarDiscoAusenteDias = [math]::Max(0, [int]$o.AvisarDiscoAusenteDias) }
+    if ("$($o.TamanhoLetra)" -in $script:TamanhosLetra) { $c.TamanhoLetra = "$($o.TamanhoLetra)" }
+    if ($null -ne $o.TutorialVisto) { $c.TutorialVisto = [bool]$o.TutorialVisto }
     $c.Perfis = @($o.Perfis | Where-Object { $_ } | ForEach-Object { ConvertTo-GPerfil $_ })
     $c
 }
@@ -481,7 +491,7 @@ function Clear-GVencidos($ctx) {
     $agora = & $ctx.Agora
     $p = $ctx.Perfil
     $lix = Get-GRaizLixeira $ctx
-    if ($p.DiasLixeira -gt 0 -and [IO.Directory]::Exists($lix)) {
+    if ($p.RegraApagados -eq 'Prazo' -and $p.DiasLixeira -gt 0 -and [IO.Directory]::Exists($lix)) {
         foreach ($d in [IO.Directory]::GetDirectories($lix)) {
             $dia = [datetime]::MinValue
             if ([datetime]::TryParseExact([IO.Path]::GetFileName($d), 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$dia) -and
@@ -551,6 +561,36 @@ function Invoke-GVarredura($ctx, $estado) {
 
 $script:CacheVolumes = $null; $script:CacheVolumesEm = [datetime]::MinValue
 $script:CacheMarcador = @{}
+
+# Pastas de dia da lixeira anteriores a $antesDe (para "Liberar espaço" e para confirmar a redução do prazo).
+function Get-GDiasLixeira($ctx, [datetime]$antesDe) {
+    $lix = Get-GRaizLixeira $ctx
+    if (-not [IO.Directory]::Exists($lix)) { return }
+    foreach ($d in [IO.Directory]::GetDirectories($lix)) {
+        $dia = [datetime]::MinValue
+        if ([datetime]::TryParseExact([IO.Path]::GetFileName($d), 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$dia) -and $dia -lt $antesDe.Date) { $d }
+    }
+}
+
+function Get-GResumoLixeira($ctx, [datetime]$antesDe) {
+    $n = 0; [int64]$bytes = 0
+    foreach ($d in @(Get-GDiasLixeira $ctx $antesDe)) {
+        try { foreach ($f in (New-Object IO.DirectoryInfo $d).EnumerateFiles('*', 'AllDirectories')) { $n++; $bytes += $f.Length } } catch { }
+    }
+    @{ Arquivos = $n; Bytes = $bytes }
+}
+
+# Apaga de vez (decisão do usuário) o que foi para a lixeira antes de $antesDe. Devolve quantos arquivos saíram.
+function Clear-GLixeiraAntesDe($ctx, [datetime]$antesDe) {
+    $total = 0
+    foreach ($d in @(Get-GDiasLixeira $ctx $antesDe)) {
+        $n = 0
+        try { $n = @([IO.Directory]::GetFiles($d, '*', 'AllDirectories')).Count; [IO.Directory]::Delete($d, $true); $total += $n }
+        catch { Write-GCtxLog $ctx "ERRO ao liberar espaço em $([IO.Path]::GetFileName($d)): $((Get-GErroBase $_).Message)" }
+    }
+    if ($total) { Write-GCtxLog $ctx "Liberar espaço: $total arquivo(s) apagados antes de $($antesDe.ToString('dd/MM/yyyy')) saíram de vez do backup" }
+    $total
+}
 
 # Letra ('D:\') → identidade do volume ('\\?\Volume{...}\'), pelo mountvol (não trava como WMI/Get-Volume).
 function Get-GVolumes([switch]$SemCache) {

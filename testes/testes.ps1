@@ -218,7 +218,7 @@ Teste 'Origem ou destino ausente não estraga nada' {
 }
 
 Teste 'Limpeza: apaga só o que passou do prazo' {
-    $a = New-Ambiente
+    $a = New-Ambiente @{ RegraApagados = 'Prazo' }
     $velho = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd'); $novo = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd')
     Escrever "$($a.Destino)\Lixeira\$velho\a.txt" 'v'; Escrever "$($a.Destino)\Lixeira\$novo\b.txt" 'n'
     Escrever "$($a.Destino)\Versões\c.txt\$((Get-Date).AddDays(-40).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'v'
@@ -227,6 +227,61 @@ Teste 'Limpeza: apaga só o que passou do prazo' {
     Afirmar (-not (Existe "$($a.Destino)\Lixeira\$velho")) 'lixeira vencida apagada'
     Afirmar (Existe "$($a.Destino)\Lixeira\$novo\b.txt") 'lixeira recente mantida'
     Igual 1 (Contar "$($a.Destino)\Versões") 'só a versão recente'
+}
+
+Teste 'Apagados: para sempre não apaga nada antigo' {
+    $a = New-Ambiente @{ RegraApagados = 'Sempre' }
+    $velho = (Get-Date).AddDays(-800).ToString('yyyy-MM-dd')
+    Escrever "$($a.Destino)\Lixeira\$velho\a.txt" 'v'
+    Clear-GVencidos $a.Ctx
+    Afirmar (Existe "$($a.Destino)\Lixeira\$velho\a.txt") 'apagado há 800 dias continua'
+    Igual 'Sempre' (New-GPerfil).RegraApagados 'padrão de backup novo'
+}
+
+Teste 'Apagados: perfil antigo sem regra vira Sempre' {
+    Igual 'Sempre' (ConvertTo-GPerfil ([pscustomobject]@{ Nome = 'x'; DiasLixeira = 0 })).RegraApagados 'DiasLixeira 0 gravado à mão'
+    Igual 'Sempre' (ConvertTo-GPerfil ([pscustomobject]@{ Nome = 'x'; DiasLixeira = 90 })).RegraApagados 'perfil antigo de 90 dias'
+    Igual 'Sempre' (ConvertTo-GPerfil ([pscustomobject]@{ Nome = 'x'; RegraApagados = 'Espelho' })).RegraApagados 'valor desconhecido'
+    $p = ConvertTo-GPerfil ([pscustomobject]@{ Nome = 'x'; RegraApagados = 'Prazo'; DiasLixeira = 30 })
+    Igual 'Prazo' $p.RegraApagados 'prazo escolhido é mantido'
+    Igual 30 $p.DiasLixeira 'dias do prazo'
+}
+
+Teste 'Versões: 0 dias guarda para sempre, respeitando o limite' {
+    $a = New-Ambiente @{ DiasVersoes = 0 }
+    Escrever "$($a.Destino)\Versões\c.txt\$((Get-Date).AddDays(-400).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'v'
+    Clear-GVencidos $a.Ctx
+    Igual 1 (Contar "$($a.Destino)\Versões") 'versão de 400 dias mantida'
+    Igual 0 (New-GPerfil).DiasVersoes 'padrão: para sempre'
+    Igual 10 (New-GPerfil).MaxVersoes 'padrão: 10 versões'
+}
+
+Teste 'Liberar espaço: resumo e apagar antes da data' {
+    $a = New-Ambiente @{ RegraApagados = 'Sempre' }
+    $antigo = (Get-Date).AddDays(-400).ToString('yyyy-MM-dd'); $recente = (Get-Date).AddDays(-10).ToString('yyyy-MM-dd')
+    Escrever "$($a.Destino)\Lixeira\$antigo\x\a.txt" '12345'; Escrever "$($a.Destino)\Lixeira\$antigo\b.txt" '67890'
+    Escrever "$($a.Destino)\Lixeira\$recente\c.txt" 'c'
+    $r = Get-GResumoLixeira $a.Ctx (Get-Date).AddDays(-365)
+    Igual 2 $r.Arquivos 'arquivos antes da data'
+    Igual 10 $r.Bytes 'bytes antes da data'
+    Igual 2 (Clear-GLixeiraAntesDe $a.Ctx (Get-Date).AddDays(-365)) 'apagados de vez'
+    Afirmar (-not (Existe "$($a.Destino)\Lixeira\$antigo")) 'dia antigo saiu'
+    Afirmar (Existe "$($a.Destino)\Lixeira\$recente\c.txt") 'dia recente ficou'
+}
+
+Teste 'Configuração: opções novas com padrão' {
+    $a = New-Ambiente
+    $c = New-GConfig
+    Igual 3 $c.AvisarDiscoAusenteDias 'aviso de disco'
+    Igual 'Normal' $c.TamanhoLetra 'tamanho da letra'
+    Igual $false $c.TutorialVisto 'tutorial'
+    $c.AvisarDiscoAusenteDias = 5; $c.TamanhoLetra = 'Grande'; $c.TutorialVisto = $true
+    Save-GConfig $c "$($a.Raiz)\config.json"
+    $l = Read-GConfig "$($a.Raiz)\config.json"
+    Igual 5 $l.AvisarDiscoAusenteDias 'aviso lido'; Igual 'Grande' $l.TamanhoLetra 'letra lida'; Igual $true $l.TutorialVisto 'tutorial lido'
+    [IO.File]::WriteAllText("$($a.Raiz)\config.json", '{"TamanhoLetra":"Enorme","AvisarDiscoAusenteDias":0}')
+    $l = Read-GConfig "$($a.Raiz)\config.json"
+    Igual 'Normal' $l.TamanhoLetra 'valor inválido vira Normal'; Igual 0 $l.AvisarDiscoAusenteDias '0 desliga'
 }
 
 Teste 'Conferência respeita exclusão por caminho' {
