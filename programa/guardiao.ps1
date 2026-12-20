@@ -163,7 +163,7 @@ function New-Retangulo([Drawing.Rectangle]$r, [int]$raio) {
     $p.AddArc($r.Right - $d, $r.Bottom - $d, $d, $d, 0, 90); $p.AddArc($r.X, $r.Bottom - $d, $d, $d, 90, 90); $p.CloseFigure()
     $p
 }
-$FmtLinha = [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis, NoPrefix'
+$FmtLinha = [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis, NoPrefix, NoPadding'
 $FmtTexto = [Windows.Forms.TextFormatFlags]'Left, Top, WordBreak, NoPrefix'
 
 # ───────── controles com o visual do Guardião ─────────
@@ -400,7 +400,7 @@ $Janela.KeyPreview = $true
 function Set-TamanhoJanela {
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $Janela.MinimumSize = New-Object Drawing.Size ([math]::Min(760, $area.Width)), ([math]::Min(560, $area.Height))
-    $Janela.Size = New-Object Drawing.Size ([math]::Min((Get-Px 1040), $area.Width)), ([math]::Min((Get-Px 740), $area.Height))
+    $Janela.Size = New-Object Drawing.Size ([math]::Min((Get-Px 1040), $area.Width)), ([math]::Min((Get-Px 820), $area.Height))
 }
 Set-TamanhoJanela
 $Conteudo = New-Object Windows.Forms.Panel; $Conteudo.Dock = 'Fill'; $Conteudo.AutoScroll = $true; $Conteudo.BackColor = $Cor.Fundo
@@ -620,7 +620,7 @@ function New-TelaProcurar {
     $lbVer.Add_DrawItem({ Invoke-DesenhoVersao $_ })
     $acoes = New-Fila
     $bAbrir = New-Botao 'Abrir para ver' 'Contorno'; $bRecuperar = New-Botao 'Recuperar esta versão' 'Principal'
-    $bSalvar = New-Botao 'Salvar uma cópia em outro lugar…' 'Link'; $bSalvar.BackColor = $Cor.Branco
+    $bSalvar = New-Botao 'Salvar uma cópia em…' 'Link'; $bSalvar.BackColor = $Cor.Branco
     $acoes.Controls.AddRange(@($bAbrir, $bRecuperar, $bSalvar))
     Add-Linha $direita $lArq; Add-Linha $direita $lArqInfo
     Add-Linha $direita $lbVer 'P100'
@@ -795,7 +795,7 @@ function Show-Versoes {
         $vs.Add((New-ItemLista @{ L1 = (Format-DataFalada $v.SalvoEm); L2 = $l2; Caminho = $v.Caminho; Atual = [bool]$v.EhAtual } "$(Format-DataFalada $v.SalvoEm). $l2"))
     }
     $p.LArq.Text = $it.Nome
-    $p.LArqInfo.Text = if ($vs.Count -eq 1) { 'Guardamos 1 versão. "Abrir para ver" não muda nada no computador.' } else { "Guardamos $($vs.Count) versões, a mais nova em cima. ""Abrir para ver"" não muda nada no computador." }
+    $p.LArqInfo.Text = if ($vs.Count -eq 1) { 'Guardamos 1 versão deste arquivo.' } else { "Guardamos $($vs.Count) versões. A mais nova está em cima." }
     foreach ($v in $vs) { [void]$p.LbVer.Items.Add($v) }
     if ($p.LbVer.Items.Count) { $p.LbVer.SelectedIndex = 0 }
     Update-AcoesVersao
@@ -1718,6 +1718,7 @@ if ($Captura) {
         $termo = if ($env:GUARDIAO_CAPTURA_TERMO) { $env:GUARDIAO_CAPTURA_TERMO } else { 'aluguel' }
         $script:Pro.RbTexto.Checked = $true; $script:Pro.TBusca.Text = $termo; Start-Busca
         Wait-Ate { -not $script:Pro.Busca } 30
+        $mais = 0; for ($i = 0; $i -lt $script:Pro.LbRes.Items.Count; $i++) { $r = $script:Pro.LbRes.Items[$i].R; $n = @(Get-GVersoes $r.Ctx $r.Rel).Count; if ($n -gt $mais) { $mais = $n; $script:Pro.LbRes.SelectedIndex = $i } }
         Save-Captura $Janela 'procurar'
         Show-Tela 'Apagados'; Wait-Ate { -not $script:Apa.Carga } 30; Save-Captura $Janela 'apagados'
         Show-Tutorial

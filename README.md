@@ -1,17 +1,19 @@
 # Guardião de Arquivos
 
-Backup sincronizado **em tempo real** de qualquer pasta, ou de um disco inteiro, para outro disco (HD externo, pendrive ou disco interno), com **versões anteriores** e **lixeira**. Para Windows 10/11, em português.
+Backup sincronizado **em tempo real** de qualquer pasta, ou de um disco inteiro, para outro disco (HD externo, pendrive ou disco interno), com **versões anteriores** e **arquivos apagados guardados**. Para Windows 10/11, em português. Feito para ser usado por quem tem pouca prática com computador, e leve o bastante para PCs antigos.
 
 - Copia em segundos o que você cria ou salva e acompanha renomear, mover e apagar.
-- Guarda as versões anteriores de cada arquivo (padrão: 10 versões por 90 dias).
-- O que você apaga vai para uma lixeira no backup, nunca é apagado de vez na hora.
+- Guarda as versões anteriores de cada arquivo (padrão: 10 versões, sem prazo).
+- O que você apaga fica guardado no backup **para sempre** (ou pelo prazo que você escolher): nada sai do backup sem você decidir.
+- **Procurar um arquivo** pelo nome ou **por palavras do texto** (Word, LibreOffice, RTF, TXT), ver todas as versões, abrir só para olhar ou recuperar.
 - Reconhece o disco de backup pela identidade, não pela letra. Se o disco for desconectado, espera, e ao reconectar copia o que mudou.
 - Você escolhe os tipos de arquivo: todos, ou grupos como Documentos, Planilhas, Imagens, Vídeos etc.
-- Ícone perto do relógio, janela simples, assistente de 4 passos e tela para restaurar versões.
+- Janela simples, com letra grande (A+), três botões, explicação em cada tela e um **tutorial** de 4 passos. Ícone perto do relógio.
+- Avisa quando o disco de backup fica dias sem ser conectado.
 - **Atualiza sozinho** quando uma versão nova é publicada aqui no GitHub (*Releases*).
 - **Não precisa instalar nada nem ser administrador**: usa só o PowerShell 5.1 e o .NET Framework que já vêm no Windows. Por isso funciona mesmo com o *Smart App Control* do Windows 11 ligado, sem precisar de certificado de assinatura.
 
-![Janela principal](docs/telas/principal.png)
+![Tela inicial](docs/telas/inicio.png)
 
 ## Instalar
 
@@ -35,17 +37,24 @@ O manual completo está em [docs/manual.md](docs/manual.md). Para desinstalar, u
 
 ### Telas
 
-| Assistente: tipos de arquivo | Assistente: disco de destino | Restaurar versões |
-|---|---|---|
-| ![](docs/telas/assistente-2.png) | ![](docs/telas/assistente-3.png) | ![](docs/telas/restaurar.png) |
+| Procurar um arquivo (por palavras do texto) | Arquivos apagados |
+|---|---|
+| ![](docs/telas/procurar.png) | ![](docs/telas/apagados.png) |
+| **Configurações** | **Tutorial** |
+| ![](docs/telas/configuracoes.png) | ![](docs/telas/tutorial-1.png) |
+
+| Assistente, passo 4: quando apagar do backup |
+|---|
+| ![](docs/telas/assistente-4.png) |
 
 ## Como funciona
 
 | Peça | O que faz |
 |---|---|
-| `programa/servico.ps1` | Serviço sem janela, iniciado no login pelo Agendador de Tarefas. Vigia as pastas (`FileSystemWatcher`), confere os discos a cada 3 s e faz uma conferência completa ao iniciar, ao reconectar o disco e a cada 30 min. |
-| `programa/Guardiao.psm1` | Motor: filtro, cópia segura (temporário + renomear), versões, renomear/mover, lixeira, varredura com trava contra sumiço em massa, limpeza dos prazos e identificação de discos (`mountvol`). |
-| `programa/guardiao.ps1` | Interface WinForms: ícone na bandeja, janela principal, assistente, restauração. Conversa com o serviço por arquivos (`estado.json` e `comandos/`). |
+| `programa/servico.ps1` | Serviço sem janela e de baixa prioridade, iniciado no login pelo Agendador de Tarefas. Vigia as pastas (`FileSystemWatcher`), confere os discos a cada 3 s e faz uma conferência completa ao iniciar, ao reconectar o disco e a cada 30 min. Limpa os prazos uma vez por dia e só grava o estado quando ele muda. |
+| `programa/Guardiao.psm1` | Motor: filtro, cópia segura (temporário + renomear), versões, renomear/mover, arquivos apagados, varredura com trava contra sumiço em massa, prazos e identificação de discos (`mountvol`, só quando as letras mudam). |
+| `programa/Busca.psm1` | Busca por nome e por texto (docx, odt, rtf, txt, doc), só na hora de procurar, sem índice; lista de apagados e navegação pelas pastas do backup. |
+| `programa/guardiao.ps1` | Interface WinForms: ícone na bandeja, telas Início, Procurar, Arquivos apagados e Configurações, assistente e tutorial. Conversa com o serviço por arquivos (`estado.json` e `comandos/`). |
 | `programa/atualizar.ps1` | Atualização automática: ao entrar no Windows e a cada 6 h, procura a *release* mais nova do repositório em `programa/repositorio.txt`, confere o pacote e roda o instalador sem perguntar. |
 | `instalar.ps1` / `programa/desinstalar.ps1` | Instalação por usuário em `%USERPROFILE%\Guardiao`, tarefas agendadas, atalhos e entrada em *Aplicativos instalados*. |
 
@@ -55,7 +64,7 @@ No disco de backup, tudo fica em pastas normais, que podem ser abertas sem o pro
 <disco>\Guardião\<nome do backup>\
     Atual\      cópia igual ao computador
     Versões\    <arquivo>\yyyy-MM-dd_HH-mm-ss.ext  (versões anteriores)
-    Lixeira\    yyyy-MM-dd\...                     (apagados, por dia)
+    Lixeira\    yyyy-MM-dd\...                     (arquivos apagados, por dia)
 ```
 
 ## Testes
@@ -64,7 +73,7 @@ No disco de backup, tudo fica em pastas normais, que podem ser abertas sem o pro
 .\testes\testes.ps1
 ```
 
-São 19 testes. Eles cobrem o motor, a escolha de versão da atualização automática (e a recusa de pacotes ruins) e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, lixeira, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias.
+São 35 testes. Eles cobrem o motor (inclusive as regras de apagados e o *Liberar espaço*), a busca por nome e por texto, a interface (sintaxe e todas as telas abrindo e desenhando sem erro), a escolha de versão da atualização automática (e a recusa de pacotes ruins) e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, apagados, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias. Use `-SemServico` para pular o teste do serviço, que é o mais demorado.
 
 ## Publicar uma versão nova (atualiza todos os PCs)
 
@@ -76,7 +85,7 @@ Os PCs com o Guardião procuram versão nova ao entrar no Windows e a cada 6 hor
 
 Para testar antes num PC só, marque **Set as a pre-release**: pré-lançamentos e rascunhos são ignorados pela atualização automática. Nesse PC, instale pelo `Instalar.cmd` de um `git clone`.
 
-No Guardião, o menu do ícone tem **Procurar atualização agora**, e a opção **Atualizar automaticamente** fica no rodapé da janela. Quem consegue publicar releases neste repositório controla o que roda nos PCs: use a verificação em duas etapas na conta do GitHub.
+No Guardião, **Configurações** tem **Procurar atualização agora** e a opção **Atualizar o Guardião sozinho**. Quem consegue publicar releases neste repositório controla o que roda nos PCs: use a verificação em duas etapas na conta do GitHub.
 
 ## Estrutura
 
@@ -92,12 +101,9 @@ csharp/                        primeira versão (.exe), arquivada (precisa de as
 
 ## Ideias para próximas versões
 
-- **Arquivos apagados guardados para sempre, ou pelo prazo que o usuário escolher**: proposta pronta para
-  implementar em [docs/proposta-arquivos-apagados.md](docs/proposta-arquivos-apagados.md).
-
 - Verificação de integridade (hash) dos arquivos do backup.
 - Dois destinos ao mesmo tempo (ex.: HD + nuvem), na linha da regra 3-2-1.
-- Alerta de "backup parado há X dias".
+- Busca dentro de PDFs.
 - Cópia de arquivos travados via *Shadow Copy*.
 - Criptografia opcional do backup.
 - Relatório semanal por notificação.

@@ -1,6 +1,8 @@
 # Proposta: o usuário decide quando (e se) um arquivo apagado sai do backup
 
-> Situação: **ideia aprovada para implementar depois**. Nada disto está no programa ainda.
+> Situação: **implementada na versão 1.2.0**. Padrão "para sempre" (`RegraApagados = Sempre`), opção "guardar por N dias"
+> (`Prazo`), aviso ao encurtar o prazo e a tela **Arquivos apagados** com *Liberar espaço*. O **espelho** (apagar do
+> backup junto com o computador) **ficou de fora**: contradiz "nada sai daqui sem você decidir".
 
 ## O problema
 
