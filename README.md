@@ -92,6 +92,9 @@ csharp/                        primeira versão (.exe), arquivada (precisa de as
 
 ## Ideias para próximas versões
 
+- **Arquivos apagados guardados para sempre, ou pelo prazo que o usuário escolher**: proposta pronta para
+  implementar em [docs/proposta-arquivos-apagados.md](docs/proposta-arquivos-apagados.md).
+
 - Verificação de integridade (hash) dos arquivos do backup.
 - Dois destinos ao mesmo tempo (ex.: HD + nuvem), na linha da regra 3-2-1.
 - Alerta de "backup parado há X dias".
