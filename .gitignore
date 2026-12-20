@@ -1,0 +1,17 @@
+# Dados locais de quem usa (nunca vão para o repositório)
+dados/
+*.log
+config.json
+estado.json
+pausa.json
+
+# Versão C# (compilação)
+csharp/**/bin/
+csharp/**/obj/
+csharp/dist/
+*.user
+.vs/
+
+# Sistema
+Thumbs.db
+desktop.ini

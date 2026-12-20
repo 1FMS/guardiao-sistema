@@ -1,0 +1,320 @@
+﻿#requires -Version 5.1
+<#
+  Testes do Guardião de Arquivos.   Uso:  .\testes\testes.ps1  [-Filtro texto] [-SemServico]
+  Usa só pastas temporárias; não mexe nos backups de verdade.
+#>
+param([string]$Filtro = '', [switch]$SemServico)
+$ErrorActionPreference = 'Stop'
+$programa = Join-Path (Split-Path $PSScriptRoot) 'programa'
+Import-Module (Join-Path $programa 'Guardiao.psm1') -Force -DisableNameChecking
+
+$script:Aprovados = 0; $script:Falhas = New-Object System.Collections.Generic.List[string]
+function Teste([string]$nome, [scriptblock]$corpo) {
+    if ($Filtro -and $nome -notlike "*$Filtro*") { return }
+    try { & $corpo; $script:Aprovados++; Write-Host "  OK      $nome" -ForegroundColor Green }
+    catch { $script:Falhas.Add("$nome :: $($_.Exception.Message) (linha $($_.InvocationInfo.ScriptLineNumber))"); Write-Host "  FALHOU  $nome :: $($_.Exception.Message) (linha $($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red }
+}
+function Afirmar($condicao, [string]$msg) { if (-not $condicao) { throw "esperava: $msg" } }
+function Igual($esperado, $obtido, [string]$msg) { if ("$esperado" -ne "$obtido") { throw "$msg — esperado <$esperado>, obtido <$obtido>" } }
+function Esperar([scriptblock]$cond, [int]$segundos, [string]$msg) {
+    $fim = (Get-Date).AddSeconds($segundos)
+    while ((Get-Date) -lt $fim) { if (& $cond) { return }; Start-Sleep -Milliseconds 300 }
+    throw "tempo esgotado ($segundos s) esperando: $msg"
+}
+
+$script:Ambientes = @()
+function New-Ambiente([hashtable]$opcoes = @{}) {
+    $raiz = Join-Path $env:TEMP ('guardiao-teste-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $origem = "$raiz\origem"; $destino = "$raiz\destino"
+    New-Item -ItemType Directory -Force $origem, $destino | Out-Null
+    $p = New-GPerfil
+    $p.Nome = 'Teste'; $p.Origem = $origem; $p.DestinoPasta = $destino; $p.MaxVersoes = 3; $p.DiasVersoes = 30; $p.DiasLixeira = 30
+    foreach ($k in $opcoes.Keys) { $p.$k = $opcoes[$k] }
+    $ctx = New-GContexto $p $destino "$raiz\logs"
+    $ctx.MargemEspaco = 0
+    $script:Ambientes += $raiz
+    @{ Raiz = $raiz; Origem = $origem; Destino = $destino; Perfil = $p; Ctx = $ctx }
+}
+function Escrever([string]$caminho, [string]$texto) {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((ConvertTo-GLongo $caminho))) | Out-Null
+    [IO.File]::WriteAllText((ConvertTo-GLongo $caminho), $texto)
+}
+function Ler([string]$caminho) { [IO.File]::ReadAllText((ConvertTo-GLongo $caminho)) }
+function Existe([string]$caminho) { $l = ConvertTo-GLongo $caminho; [IO.File]::Exists($l) -or [IO.Directory]::Exists($l) }
+function Contar([string]$pasta) { $l = ConvertTo-GLongo $pasta; if ([IO.Directory]::Exists($l)) { @([IO.Directory]::GetFiles($l, '*', 'AllDirectories')).Count } else { 0 } }
+
+Write-Host "`nMotor" -ForegroundColor Cyan
+
+Teste 'Filtro: extensões, temporários, pastas de sistema e exclusões' {
+    $p = New-GPerfil; $p.Origem = 'C:\'; $p.Extensoes = @('docx', '.PDF'); $p.Exclusoes = @('C:\Users\ana\Dropbox', '*.bak', 'node_modules')
+    $f = New-GFiltro $p
+    Afirmar (Test-GArquivo $f 'Users\ana\Documents\a.docx') 'docx incluído'
+    Afirmar (Test-GArquivo $f 'Users\ana\Documents\A.PDF') 'PDF em maiúsculas incluído'
+    Afirmar (-not (Test-GArquivo $f 'Users\ana\Documents\a.xlsx')) 'xlsx fora'
+    Afirmar (-not (Test-GArquivo $f 'Users\ana\Documents\~$a.docx')) 'temporário do Word fora'
+    Afirmar (-not (Test-GArquivo $f 'Windows\x\a.pdf')) 'Windows fora (disco inteiro)'
+    Afirmar (-not (Test-GArquivo $f 'Users\ana\AppData\Local\a.pdf')) 'AppData fora'
+    Afirmar (-not (Test-GArquivo $f 'Users\ana\Dropbox\a.docx')) 'exclusão por caminho'
+    Afirmar (Test-GArquivo $f 'Users\ana\Documents\Dropbox\a.docx') 'outra pasta com o mesmo nome continua'
+    Afirmar (-not (Test-GArquivo $f 'proj\node_modules\a.pdf')) 'exclusão por nome de pasta'
+    $p2 = New-GPerfil; $p2.Origem = 'C:\Users\ana\Dropbox'
+    $f2 = New-GFiltro $p2
+    Afirmar (Test-GArquivo $f2 'Windows\qualquer.xyz') 'origem comum: pasta chamada Windows entra; todos os tipos'
+    Afirmar (-not (Test-GArquivo $f2 '.dropbox.cache\x.bin')) 'cache do Dropbox fora'
+}
+
+Teste 'Configuração: salvar e ler mantém listas de 1 item' {
+    $a = New-Ambiente
+    $cfg = New-GConfig; $p = New-GPerfil; $p.Nome = 'Só um'; $p.Extensoes = @('.pdf'); $p.Exclusoes = @('C:\x')
+    $cfg.Perfis = @($p)
+    Save-GConfig $cfg "$($a.Raiz)\config.json"
+    $lido = Read-GConfig "$($a.Raiz)\config.json"
+    Save-GConfig $lido "$($a.Raiz)\config.json"     # gravar por cima de um arquivo que já existe
+    $lido = Read-GConfig "$($a.Raiz)\config.json"
+    Igual 1 @($lido.Perfis).Count 'perfis'
+    Igual 'Só um' $lido.Perfis[0].Nome 'nome com acento'
+    Igual 1 @($lido.Perfis[0].Extensoes).Count 'extensões'
+    Igual '.pdf' $lido.Perfis[0].Extensoes[0] 'extensão'
+    Afirmar ((Get-Content "$($a.Raiz)\config.json" -Raw) -match '"Extensoes":\s*\[') 'Extensoes gravada como lista'
+    [IO.File]::WriteAllText("$($a.Raiz)\config.json", '{ quebrado')
+    Igual 0 @((Read-GConfig "$($a.Raiz)\config.json").Perfis).Count 'arquivo corrompido vira configuração vazia'
+    Afirmar (Test-Path "$($a.Raiz)\config.json.corrompido") 'cópia do corrompido guardada'
+}
+
+Teste 'Cópia preserva a data e não copia de novo o que já está igual' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\pasta\doc.docx" 'conteúdo'
+    $data = (Get-Date).AddDays(-400); [IO.File]::SetLastWriteTime("$($a.Origem)\pasta\doc.docx", $data)
+    Igual 'Copiado' (Copy-GArquivo $a.Ctx 'pasta\doc.docx') 'primeira cópia'
+    Igual 'conteúdo' (Ler "$($a.Destino)\Atual\pasta\doc.docx") 'conteúdo'
+    Afirmar ([math]::Abs(([IO.File]::GetLastWriteTime("$($a.Destino)\Atual\pasta\doc.docx") - $data).TotalSeconds) -lt 2) 'data preservada'
+    Igual 'JaAtualizado' (Copy-GArquivo $a.Ctx 'pasta\doc.docx') 'segunda vez'
+    Igual 0 (@(Get-ChildItem $a.Destino -Recurse -Filter '*.guardiao-tmp')).Count 'sem temporários sobrando'
+}
+
+Teste 'Versões: guarda as anteriores até o limite' {
+    $a = New-Ambiente
+    $t = [datetime]'2026-01-01 10:00:00'; $script:relogio = $t
+    $a.Ctx.Agora = { $script:relogio }
+    for ($i = 1; $i -le 5; $i++) {
+        Escrever "$($a.Origem)\a.txt" "versão $i"
+        [IO.File]::SetLastWriteTime("$($a.Origem)\a.txt", $t.AddMinutes($i))
+        $script:relogio = $t.AddMinutes($i)
+        Igual 'Copiado' (Copy-GArquivo $a.Ctx 'a.txt') "cópia $i"
+    }
+    Igual 'versão 5' (Ler "$($a.Destino)\Atual\a.txt") 'atual'
+    $vs = @(Get-GVersoes $a.Ctx 'a.txt')
+    Igual 4 $vs.Count 'atual + 3 versões'
+    Afirmar $vs[0].EhAtual 'primeira é a atual'
+    Igual 'versão 4' (Ler $vs[1].Caminho) 'versão mais recente primeiro'
+    Igual 'versão 2' (Ler $vs[3].Caminho) 'a mais antiga guardada'
+}
+
+Teste 'Documento antigo editado hoje mantém a versão anterior' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\velho.docx" 'antes'
+    [IO.File]::SetLastWriteTime("$($a.Origem)\velho.docx", (Get-Date).AddYears(-2))
+    Copy-GArquivo $a.Ctx 'velho.docx' | Out-Null
+    Escrever "$($a.Origem)\velho.docx" 'depois'
+    Copy-GArquivo $a.Ctx 'velho.docx' | Out-Null
+    Clear-GVencidos $a.Ctx
+    $vs = @(Get-GVersoes $a.Ctx 'velho.docx')
+    Igual 2 $vs.Count 'versão anterior não pode sumir na limpeza'
+    Igual 'antes' (Ler $vs[1].Caminho) 'conteúdo anterior'
+}
+
+Teste 'Caminhos com mais de 260 caracteres' {
+    $a = New-Ambiente
+    $rel = (1..8 | ForEach-Object { 'pasta-com-nome-bem-comprido-' + $_ }) -join '\'
+    $rel += '\documento.docx'
+    Escrever "$($a.Origem)\$rel" 'longo'
+    Afirmar (("$($a.Destino)\Atual\$rel").Length -gt 260) 'caminho realmente longo'
+    Igual 'Copiado' (Copy-GArquivo $a.Ctx $rel) 'cópia'
+    Igual 'longo' (Ler "$($a.Destino)\Atual\$rel") 'conteúdo'
+    $novo = $rel.Replace('documento.docx', 'renomeado.docx')
+    Afirmar (Rename-GItem $a.Ctx $rel $novo) 'renomear'
+    Afirmar (Remove-GItem $a.Ctx $novo) 'apagar'
+}
+
+Teste 'Arquivo somente leitura' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\ro.pdf" 'x'
+    (Get-Item "$($a.Origem)\ro.pdf").IsReadOnly = $true
+    Igual 'Copiado' (Copy-GArquivo $a.Ctx 'ro.pdf') 'cópia'
+    (Get-Item "$($a.Origem)\ro.pdf").IsReadOnly = $false
+    Escrever "$($a.Origem)\ro.pdf" 'y'
+    [IO.File]::SetLastWriteTime("$($a.Origem)\ro.pdf", (Get-Date).AddMinutes(1))   # mesmo tamanho: a data é o que muda
+    (Get-Item "$($a.Origem)\ro.pdf").IsReadOnly = $true
+    Igual 'Copiado' (Copy-GArquivo $a.Ctx 'ro.pdf') 'atualização'
+    Igual 'y' (Ler "$($a.Destino)\Atual\ro.pdf") 'conteúdo novo'
+    (Get-Item "$($a.Origem)\ro.pdf").IsReadOnly = $false
+}
+
+Teste 'Arquivo aberto e travado: tenta depois' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\aberto.xlsx" 'x'
+    $fs = [IO.File]::Open("$($a.Origem)\aberto.xlsx", 'Open', 'ReadWrite', 'None')
+    try { Igual 'Bloqueado' (Copy-GArquivo $a.Ctx 'aberto.xlsx') 'travado' } finally { $fs.Dispose() }
+    Igual 'Copiado' (Copy-GArquivo $a.Ctx 'aberto.xlsx') 'depois de fechar'
+}
+
+Teste 'Renomear e mover levam as versões junto' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\a.docx" '1'; Copy-GArquivo $a.Ctx 'a.docx' | Out-Null
+    Escrever "$($a.Origem)\a.docx" '22'; Copy-GArquivo $a.Ctx 'a.docx' | Out-Null
+    Afirmar (Rename-GItem $a.Ctx 'a.docx' 'sub\b.docx') 'mover'
+    Afirmar (-not (Existe "$($a.Destino)\Atual\a.docx")) 'nome antigo sumiu'
+    Igual '22' (Ler "$($a.Destino)\Atual\sub\b.docx") 'novo nome'
+    Igual 2 @(Get-GVersoes $a.Ctx 'sub\b.docx').Count 'versão foi junto'
+    Escrever "$($a.Origem)\P\x.txt" 'x'; Copy-GArquivo $a.Ctx 'P\x.txt' | Out-Null
+    Afirmar (Rename-GItem $a.Ctx 'P' 'Q') 'renomear pasta'
+    Igual 'x' (Ler "$($a.Destino)\Atual\Q\x.txt") 'pasta renomeada'
+    Afirmar (Rename-GItem $a.Ctx 'Q' 'q') 'só maiúsculas/minúsculas'
+    Afirmar ((Get-ChildItem "$($a.Destino)\Atual" -Directory).Name -ccontains 'q') 'nome com minúscula'
+}
+
+Teste 'Apagar manda para a lixeira (sem sobrescrever)' {
+    $a = New-Ambiente
+    Escrever "$($a.Origem)\a.pdf" '1'; Copy-GArquivo $a.Ctx 'a.pdf' | Out-Null
+    Afirmar (Remove-GItem $a.Ctx 'a.pdf') 'apagar'
+    Escrever "$($a.Origem)\a.pdf" '2'; Copy-GArquivo $a.Ctx 'a.pdf' | Out-Null
+    Afirmar (Remove-GItem $a.Ctx 'a.pdf') 'apagar de novo'
+    $dia = (Get-Date).ToString('yyyy-MM-dd')
+    Igual '1' (Ler "$($a.Destino)\Lixeira\$dia\a.pdf") 'primeiro'
+    Igual '2' (Ler "$($a.Destino)\Lixeira\$dia\a (2).pdf") 'segundo'
+    Afirmar (-not (Remove-GItem $a.Ctx 'nao-existe.pdf')) 'inexistente'
+}
+
+Teste 'Conferência: copia o que falta e manda órfãos para a lixeira' {
+    $a = New-Ambiente
+    1..5 | ForEach-Object { Escrever "$($a.Origem)\d$_\f$_.txt" "$_" }
+    Escrever "$($a.Destino)\Atual\orfao.txt" 'velho'
+    $r = Invoke-GVarredura $a.Ctx $null
+    Igual 5 $r.Copiados 'copiados'
+    Igual 1 $r.ParaLixeira 'órfão'
+    Afirmar (Existe "$($a.Destino)\Lixeira\$((Get-Date).ToString('yyyy-MM-dd'))\orfao.txt") 'órfão na lixeira'
+    $r2 = Invoke-GVarredura $a.Ctx $null
+    Igual 0 $r2.Copiados 'nada novo na segunda'
+}
+
+Teste 'Trava de segurança: sumiço em massa não esvazia o backup' {
+    $a = New-Ambiente
+    1..60 | ForEach-Object { Escrever "$($a.Origem)\f$_.txt" "$_" }
+    Invoke-GVarredura $a.Ctx $null | Out-Null
+    Get-ChildItem $a.Origem -File | Remove-Item
+    Escrever "$($a.Origem)\sobrou.txt" 's'
+    $r = Invoke-GVarredura $a.Ctx $null
+    Afirmar $r.LimpezaSuspensa 'limpeza suspensa'
+    Igual 61 (Contar "$($a.Destino)\Atual") 'backup intacto'
+}
+
+Teste 'Origem ou destino ausente não estraga nada' {
+    $a = New-Ambiente
+    Escrever "$($a.Destino)\Atual\x.txt" 'x'
+    Remove-Item $a.Origem -Recurse
+    $r = Invoke-GVarredura $a.Ctx $null
+    Igual 'Pasta de origem não encontrada' $r.Aviso 'aviso'
+    Afirmar (Existe "$($a.Destino)\Atual\x.txt") 'backup intacto'
+}
+
+Teste 'Limpeza: apaga só o que passou do prazo' {
+    $a = New-Ambiente
+    $velho = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd'); $novo = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd')
+    Escrever "$($a.Destino)\Lixeira\$velho\a.txt" 'v'; Escrever "$($a.Destino)\Lixeira\$novo\b.txt" 'n'
+    Escrever "$($a.Destino)\Versões\c.txt\$((Get-Date).AddDays(-40).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'v'
+    Escrever "$($a.Destino)\Versões\c.txt\$((Get-Date).AddDays(-1).ToString('yyyy-MM-dd_HH-mm-ss')).txt" 'n'
+    Clear-GVencidos $a.Ctx
+    Afirmar (-not (Existe "$($a.Destino)\Lixeira\$velho")) 'lixeira vencida apagada'
+    Afirmar (Existe "$($a.Destino)\Lixeira\$novo\b.txt") 'lixeira recente mantida'
+    Igual 1 (Contar "$($a.Destino)\Versões") 'só a versão recente'
+}
+
+Teste 'Conferência respeita exclusão por caminho' {
+    $a = New-Ambiente
+    $a.Perfil.Exclusoes = @("$($a.Origem)\Fora"); $a.Ctx = New-GContexto $a.Perfil $a.Destino "$($a.Raiz)\logs"; $a.Ctx.MargemEspaco = 0
+    Escrever "$($a.Origem)\Fora\x.txt" 'x'; Escrever "$($a.Origem)\Dentro\y.txt" 'y'
+    $r = Invoke-GVarredura $a.Ctx $null
+    Igual 1 $r.Copiados 'só o de dentro'
+    Afirmar (-not (Existe "$($a.Destino)\Atual\Fora")) 'pasta excluída fora do backup'
+}
+
+Teste 'Disco reconhecido pela identidade, não pela letra' {
+    $a = New-Ambiente
+    $volC = Get-GVolumeId 'C:'
+    Afirmar ($volC -match '^\\\\\?\\Volume\{') 'identidade do C:'
+    $p = New-GPerfil; $p.Id = 'teste-volume'; $p.DestinoVolumeId = $volC; $p.DestinoUltimaLetra = 'Z:\'; $p.DestinoPasta = $a.Destino.Substring(3)
+    Igual $a.Destino (Resolve-GBase $p) 'achou mesmo com a letra errada'
+    Igual 'C:\' $p.DestinoUltimaLetra 'letra atualizada'
+    Write-GMarcador $a.Destino $p
+    Igual $a.Destino (Resolve-GBase $p) 'pelo marcador'
+    $p.DestinoVolumeId = '\\?\Volume{00000000-0000-0000-0000-000000000000}\'
+    Igual '' "$(Resolve-GBase $p)" 'disco ausente'
+}
+
+if (-not $SemServico) {
+    Write-Host "`nServiço (rodando de verdade em segundo plano)" -ForegroundColor Cyan
+    Teste 'Serviço: tempo real, Word, renomear, apagar, desconectar/reconectar, pausa' {
+        $a = New-Ambiente
+        $dados = "$($a.Raiz)\dados"
+        $volC = Get-GVolumeId 'C:'
+        $p = New-GPerfil; $p.Nome = 'Integração'; $p.Origem = $a.Origem; $p.DestinoVolumeId = $volC; $p.DestinoRotulo = 'Teste'
+        $p.DestinoUltimaLetra = 'C:\'; $p.DestinoPasta = $a.Destino.Substring(3) + '\Guardião\Integração'
+        $base = "$($a.Destino)\Guardião\Integração"
+        Escrever "$($a.Origem)\inicial.docx" 'já existia'
+        $cfg = New-GConfig; $cfg.Perfis = @($p); Save-GConfig $cfg "$dados\config.json"
+        $args = "-NoProfile -ExecutionPolicy Bypass -File `"$programa\servico.ps1`" -Dados `"$dados`" -EsperaCopia 1 -EsperaApagar 4 -EsperaNovaTentativa 2"
+        $proc = Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -PassThru
+        function Estado { $e = Read-GEstado $dados; if ($e) { @($e.Perfis)[0] } }
+        try {
+            Esperar { (Estado).Estado -eq 'EmDia' -and (Existe "$base\Atual\inicial.docx") } 40 'primeira conferência'
+            Afirmar (Existe "$base\.guardiao.json") 'marcador no destino'
+
+            Escrever "$($a.Origem)\novo\doc.docx" 'v1'
+            Esperar { (Existe "$base\Atual\novo\doc.docx") } 20 'arquivo novo copiado em tempo real'
+
+            # Salvamento estilo Word: renomeia o original para ~WRL.tmp, grava ~WRD.tmp e renomeia para o nome final
+            Rename-Item "$($a.Origem)\novo\doc.docx" '~WRL0001.tmp'
+            Escrever "$($a.Origem)\novo\~WRD0002.tmp" 'v2'
+            Rename-Item "$($a.Origem)\novo\~WRD0002.tmp" 'doc.docx'
+            Remove-Item "$($a.Origem)\novo\~WRL0001.tmp"
+            Esperar { (Ler "$base\Atual\novo\doc.docx") -eq 'v2' } 20 'salvamento do Word atualizou'
+            Start-Sleep -Seconds 6
+            Igual 0 (Contar "$base\Lixeira") 'salvamento do Word não manda nada para a lixeira'
+            Igual 1 (Contar "$base\Versões") 'versão anterior guardada'
+
+            Rename-Item "$($a.Origem)\novo" 'renomeada'
+            Esperar { (Existe "$base\Atual\renomeada\doc.docx") -and -not (Existe "$base\Atual\novo") } 20 'pasta renomeada no backup'
+
+            Remove-Item "$($a.Origem)\inicial.docx"
+            Esperar { -not (Existe "$base\Atual\inicial.docx") } 20 'apagado saiu do Atual'
+            Afirmar (Contar "$base\Lixeira") 'apagado foi para a lixeira'
+
+            # Desconectar: a identidade do disco deixa de bater
+            $p.DestinoVolumeId = '\\?\Volume{00000000-0000-0000-0000-000000000000}\'; $cfg.Perfis = @($p); Save-GConfig $cfg "$dados\config.json"
+            Esperar { (Estado).Estado -eq 'DiscoAusente' } 20 'estado Disco ausente'
+            Escrever "$($a.Origem)\durante.pdf" 'feito com o disco fora'
+            Start-Sleep -Seconds 3
+            Afirmar (-not (Existe "$base\Atual\durante.pdf")) 'nada copiado com o disco fora'
+            $p.DestinoVolumeId = $volC; $cfg.Perfis = @($p); Save-GConfig $cfg "$dados\config.json"
+            Esperar { (Existe "$base\Atual\durante.pdf") } 30 'ao reconectar, copia o que mudou'
+
+            Send-GComando $dados 'pausar' '' 0
+            Esperar { (Estado).Estado -eq 'Pausado' } 15 'pausado'
+            Escrever "$($a.Origem)\pausado.txt" 'p'
+            Start-Sleep -Seconds 3
+            Afirmar (-not (Existe "$base\Atual\pausado.txt")) 'pausado não copia'
+            Send-GComando $dados 'retomar'
+            Esperar { (Existe "$base\Atual\pausado.txt") } 30 'retomar confere e copia'
+
+            Send-GComando $dados 'sair'
+            Afirmar ($proc.WaitForExit(20000)) 'serviço encerra com o comando sair'
+            $log = Get-Content "$dados\logs\*.log" -Raw
+            Afirmar ($log -notmatch 'ERRO') "sem erros no registro:`n$(($log -split "`n" | Select-String 'ERRO') -join "`n")"
+        } finally { if (-not $proc.HasExited) { $proc.Kill() } }
+    }
+}
+
+foreach ($r in $script:Ambientes) { try { [IO.Directory]::Delete((ConvertTo-GLongo $r), $true) } catch { } }
+Write-Host ''
+Write-Host "Aprovados: $($script:Aprovados)   Com falha: $($script:Falhas.Count)" -ForegroundColor $(if ($script:Falhas.Count) { 'Red' } else { 'Green' })
+if ($script:Falhas.Count) { exit 1 }
