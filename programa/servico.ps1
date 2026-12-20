@@ -58,7 +58,7 @@ function New-Controle($perfil) {
     @{ Perfil = $perfil; Json = (ConvertTo-Json -InputObject $perfil -Compress -Depth 4); Ctx = $null; Base = $null
        Estado = 'Parado'; Detalhe = ''; Vigias = @(); Fontes = @(); Pendentes = @{}; Varredura = $null
        PedirVarredura = $false; ProximaVarredura = [datetime]::MaxValue; UltimaVarredura = $null; UltimoResultado = $null
-       UltimaLimpeza = [datetime]::MinValue }
+       UltimaLimpeza = [datetime]::MinValue; UltimaCopia = $null }
 }
 
 # ───────── vigias (FileSystemWatcher) ─────────
@@ -189,6 +189,7 @@ function Invoke-Pendentes($c) {
             continue
         }
         $r = Copy-GArquivo $c.Ctx $p.Rel
+        if ($r -eq 'Copiado') { $c.UltimaCopia = Get-Date }
         if ($r -in 'Bloqueado', 'Nuvem', 'Erro', 'SemEspaco') {
             if ($r -eq 'SemEspaco') { $c.Estado = 'Erro'; $c.Detalhe = 'Disco de backup cheio' }
             if ($p.Tent + 1 -lt $MaxTentativas) { Add-Pendente $c $p.Rel 'copiar' $EsperaNovaTentativa ($p.Tent + 1) }
@@ -230,6 +231,7 @@ function Complete-Varredura($c) {
     $c.UltimoResultado = $r
     if ($v.Estado.Erro) { $c.Estado = 'Erro'; $c.Detalhe = "Falha na conferência: $($v.Estado.Erro)"; Write-GCtxLog $c.Ctx $c.Detalhe; return }
     if ($v.Limpar -and $r -and -not $r.Aviso) { $c.UltimaLimpeza = (Get-Date).Date }
+    if ($r -and $r.Copiados) { $c.UltimaCopia = Get-Date }
     if ($r -and $r.Falhas -and $c.Ctx) {   # arquivos abertos/na nuvem: tenta de novo daqui a pouco
         foreach ($rel in $r.Falhas) { Add-Pendente $c $rel 'copiar' $EsperaNovaTentativa 1 }
     }
@@ -343,6 +345,8 @@ function Write-Estado {
             Base = $c.Base; Pendentes = $c.Pendentes.Count
             UltimaVarredura = $(if ($c.UltimaVarredura) { $c.UltimaVarredura.ToString('o') } else { '' })
             DiscoVistoEm = "$($DiscosVistos[$c.Perfil.Id])"
+            Arquivos = $(if ($c.UltimoResultado) { [int]$c.UltimoResultado.Verificados } else { 0 })
+            UltimaCopia = $(if ($c.UltimaCopia) { $c.UltimaCopia.ToString('o') } else { '' })
         }
     }
     $e = [ordered]@{

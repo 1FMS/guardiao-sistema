@@ -440,6 +440,39 @@ Teste 'Busca: apagados e pastas' {
     Igual 'Zeta\c.txt' @(Get-GPasta $a.Ctx 'Zeta')[0].Rel 'dentro da pasta'
 }
 
+Write-Host "`nInterface" -ForegroundColor Cyan
+Teste 'Interface: sem erros de sintaxe' {
+    foreach ($f in 'guardiao.ps1', 'servico.ps1', 'Guardiao.psm1', 'Busca.psm1', 'atualizar.ps1') {
+        $erros = $null
+        [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $programa $f), [ref]$null, [ref]$erros)
+        Igual 0 @($erros).Count "erros de sintaxe em $f $(@($erros | ForEach-Object { "linha $($_.Extent.StartLineNumber): $($_.Message)" }) -join '; ')"
+    }
+}
+Teste 'Interface: todas as telas abrem e desenham sem erro' {
+    $a = New-Ambiente
+    $dados = "$($a.Raiz)\dados"; [IO.Directory]::CreateDirectory($dados) | Out-Null
+    $a.Perfil.Nome = 'Documentos'; $a.Perfil.DestinoRotulo = 'HD Externo'
+    $ausente = New-GPerfil; $ausente.Nome = 'Fotos'; $ausente.Origem = $a.Origem; $ausente.DestinoPasta = "$($a.Raiz)\disco-desconectado\Fotos"
+    $cfg = New-GConfig; $cfg.Perfis = @($a.Perfil, $ausente); $cfg.TutorialVisto = $true
+    Save-GConfig $cfg "$dados\config.json"
+    $rel = 'Casa\Contrato de aluguel.docx'
+    New-Docx (Get-GCaminhoAtual $a.Ctx $rel) 'O valor do aluguel será reajustado.'
+    New-Docx "$(Get-GPastaVersoes $a.Ctx $rel)\$((Get-Date).AddDays(-3).ToString('yyyy-MM-dd_HH-mm-ss')).docx" 'Rascunho do aluguel.'
+    New-Docx (Get-GCaminhoLixeira $a.Ctx 'Cartas\Carta do aluguel.docx' (Get-Date).AddDays(-2)) 'Carta sobre o aluguel.'
+    New-Docx (Get-GCaminhoLixeira $a.Ctx 'Contas\Antiga.docx' (Get-Date).AddDays(-60)) 'Conta antiga.'
+    $estado = [ordered]@{ Atualizado = (Get-Date).AddMinutes(30).ToString('o'); Pid = 0; PausadoAte = ''; Perfis = @(
+        [ordered]@{ Id = $a.Perfil.Id; Nome = 'Documentos'; Estado = 'EmDia'; Detalhe = ''; UltimaVarredura = (Get-Date).ToString('o'); DiscoVistoEm = (Get-Date).ToString('o'); Arquivos = 1; UltimaCopia = (Get-Date).AddMinutes(-5).ToString('o') }
+        [ordered]@{ Id = $ausente.Id; Nome = 'Fotos'; Estado = 'DiscoAusente'; Detalhe = 'Disco de backup desconectado'; UltimaVarredura = ''; DiscoVistoEm = (Get-Date).AddDays(-4).ToString('o'); Arquivos = 0; UltimaCopia = '' }) }
+    [IO.File]::WriteAllText("$dados\estado.json", (ConvertTo-Json $estado -Depth 4))
+    $telas = "$($a.Raiz)\telas"
+    $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$programa\guardiao.ps1`"", '-Dados', "`"$dados`"", '-Captura', "`"$telas`"")
+    if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'a interface não terminou as capturas em 4 minutos' }
+    $falhas = "$dados\logs\interface-falhas.log"
+    Afirmar (-not (Test-Path $falhas)) "nenhum erro na interface: $(if (Test-Path $falhas) { (Get-Content $falhas -TotalCount 3) -join ' ' })"
+    Igual 0 $p.ExitCode 'código de saída'
+    foreach ($n in 'inicio', 'configuracoes', 'procurar', 'apagados', 'tutorial-1', 'assistente-1', 'assistente-2', 'assistente-3', 'assistente-4') { Afirmar (Test-Path "$telas\$n.png") "imagem $n.png" }
+}
+
 Write-Host "`nAtualização automática" -ForegroundColor Cyan
 Teste 'Atualização: escolhe a versão publicada mais nova' {
     Igual '1.2.0' (ConvertTo-GVersao 'v1.2.0') 'tag com v'
@@ -503,6 +536,8 @@ if (-not $SemServico) {
             Esperar { (Estado).Estado -eq 'EmDia' -and (Existe "$base\Atual\inicial.docx") } 40 'primeira conferência'
             Afirmar (Existe "$base\.guardiao.json") 'marcador no destino'
             Afirmar ((Estado).DiscoVistoEm) 'disco visto registrado no estado'
+            Igual 1 (Estado).Arquivos 'quantos arquivos estão guardados'
+            Afirmar ((Estado).UltimaCopia) 'quando foi a última cópia'
             Afirmar (Existe "$dados\discos-vistos.json") 'arquivo de discos vistos'
             $t1 = [IO.File]::GetLastWriteTimeUtc("$dados\estado.json")
             Start-Sleep -Seconds 5
