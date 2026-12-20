@@ -284,6 +284,26 @@ Teste 'Configuração: opções novas com padrão' {
     Igual 'Normal' $l.TamanhoLetra 'valor inválido vira Normal'; Igual 0 $l.AvisarDiscoAusenteDias '0 desliga'
 }
 
+Teste 'Volumes: não roda mountvol de novo se os discos não mudaram' {
+    [void](Get-GVolumes -SemCache)
+    $t = & (Get-Module Guardiao) { $script:CacheVolumesEm }
+    Start-Sleep -Seconds 6
+    [void](Get-GVolumes)
+    Igual $t (& (Get-Module Guardiao) { $script:CacheVolumesEm }) 'cache mantido (mesmas letras de disco)'
+}
+
+Teste 'Conferência sem limpeza não apaga vencidos' {
+    $a = New-Ambiente @{ RegraApagados = 'Prazo'; DiasLixeira = 30 }
+    $velho = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
+    Escrever "$($a.Destino)\Lixeira\$velho\a.txt" 'v'
+    Escrever "$($a.Origem)\x.txt" 'x'
+    $r = Invoke-GVarredura $a.Ctx $null $false
+    Igual 1 $r.Copiados 'copiou normalmente'
+    Afirmar (Existe "$($a.Destino)\Lixeira\$velho\a.txt") 'sem limpeza: vencido continua'
+    [void](Invoke-GVarredura $a.Ctx $null $true)
+    Afirmar (-not (Existe "$($a.Destino)\Lixeira\$velho")) 'com limpeza: vencido sai'
+}
+
 Teste 'Conferência respeita exclusão por caminho' {
     $a = New-Ambiente
     $a.Perfil.Exclusoes = @("$($a.Origem)\Fora"); $a.Ctx = New-GContexto $a.Perfil $a.Destino "$($a.Raiz)\logs"; $a.Ctx.MargemEspaco = 0

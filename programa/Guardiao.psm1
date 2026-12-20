@@ -303,17 +303,19 @@ function Limit-GVersoes($ctx, [string]$rel) {
 }
 
 # Resultado: Copiado | JaAtualizado | Ignorado | Bloqueado | Nuvem | SemEspaco | DestinoAusente | Erro
-function Copy-GArquivo($ctx, [string]$rel) {
-    if (-not (Test-GArquivo $ctx.Filtro $rel)) { return 'Ignorado' }
+# -JaFiltrado (conferência): o caminho já passou pelo filtro e o disco só é conferido se precisar copiar.
+function Copy-GArquivo($ctx, [string]$rel, [switch]$JaFiltrado) {
+    if (-not $JaFiltrado -and -not (Test-GArquivo $ctx.Filtro $rel)) { return 'Ignorado' }
     $src = Get-GCaminhoOrigem $ctx $rel
     $fi = New-Object IO.FileInfo $src
     if (-not $fi.Exists) { return 'Ignorado' }
     if ($ctx.Perfil.IgnorarSomenteNuvem -and (Test-GSomenteNuvem $fi)) { return 'Ignorado' }
-    if (-not (Test-GDestino $ctx)) { return 'DestinoAusente' }
+    if (-not $JaFiltrado -and -not (Test-GDestino $ctx)) { return 'DestinoAusente' }
     $dst = Get-GCaminhoAtual $ctx $rel
     $di = New-Object IO.FileInfo $dst
     if ($di.Exists -and $di.Length -eq $fi.Length -and
         [math]::Abs(($di.LastWriteTimeUtc - $fi.LastWriteTimeUtc).TotalSeconds) -le $ctx.Tolerancia) { return 'JaAtualizado' }
+    if ($JaFiltrado -and -not (Test-GDestino $ctx)) { return 'DestinoAusente' }
     $base = ConvertTo-GCurto $ctx.Base
     if ($base -match '^[A-Za-z]:') {
         try {
@@ -513,7 +515,8 @@ function Clear-GVencidos($ctx) {
 }
 
 # Conferência completa: copia o que falta/mudou, manda órfãos para a lixeira (com trava) e limpa vencidos.
-function Invoke-GVarredura($ctx, $estado) {
+# $limpar = $false pula a limpeza dos prazos e das pastas vazias (o serviço limpa uma vez por dia).
+function Invoke-GVarredura($ctx, $estado, [bool]$limpar = $true) {
     $r = [ordered]@{ Verificados = 0; Copiados = 0; Erros = 0; ParaLixeira = 0; LimpezaSuspensa = $false; SemEspaco = $false; Aviso = ''; Falhas = @() }
     if (-not (Test-GOrigem $ctx)) { $r.Aviso = 'Pasta de origem não encontrada'; return [pscustomobject]$r }
     if (-not (Test-GDestino $ctx)) { $r.Aviso = 'Disco de backup ausente'; return [pscustomobject]$r }
@@ -527,7 +530,7 @@ function Invoke-GVarredura($ctx, $estado) {
         [void]$presentes.Add($rel)
         $r.Verificados++
         if ($estado -and ($r.Verificados % 50 -eq 0)) { $estado.Progresso = "$($r.Verificados) de $total" }
-        switch (Copy-GArquivo $ctx $rel) {
+        switch (Copy-GArquivo $ctx $rel -JaFiltrado) {
             'Copiado' { $r.Copiados++ }
             'DestinoAusente' { $r.Aviso = 'Disco de backup desconectado durante a conferência'; return [pscustomobject]$r }
             'SemEspaco' { $r.SemEspaco = $true; $r.Erros++; $falhas.Add($rel) }
@@ -550,8 +553,10 @@ function Invoke-GVarredura($ctx, $estado) {
             if (Remove-GItem $ctx $o) { $r.ParaLixeira++ }
         }
     }
-    Remove-GPastasVazias (Get-GRaizAtual $ctx)
-    Clear-GVencidos $ctx
+    if ($limpar) {
+        Remove-GPastasVazias (Get-GRaizAtual $ctx)
+        Clear-GVencidos $ctx
+    }
     Write-GCtxLog $ctx ("Conferência concluída: {0} arquivos, {1} copiados, {2} para a lixeira{3}" -f $r.Verificados, $r.Copiados, $r.ParaLixeira,
         $(if ($r.Erros) { ", $($r.Erros) aguardando (abertos, na nuvem ou com erro)" } else { '' }))
     [pscustomobject]$r
@@ -593,8 +598,11 @@ function Clear-GLixeiraAntesDe($ctx, [datetime]$antesDe) {
 }
 
 # Letra ('D:\') → identidade do volume ('\\?\Volume{...}\'), pelo mountvol (não trava como WMI/Get-Volume).
+# Sem -SemCache, só roda o mountvol de novo quando as letras de disco mudam (ou a cada 60 s): leve para PC antigo.
 function Get-GVolumes([switch]$SemCache) {
-    if (-not $SemCache -and $script:CacheVolumes -and ((Get-Date) - $script:CacheVolumesEm).TotalSeconds -lt 5) { return $script:CacheVolumes }
+    $letras = [Environment]::GetLogicalDrives() -join ','
+    if (-not $SemCache -and $script:CacheVolumes -and $letras -eq $script:CacheVolumesLetras -and
+        ((Get-Date) - $script:CacheVolumesEm).TotalSeconds -lt 60) { return $script:CacheVolumes }
     $mapa = @{}; $atual = $null
     foreach ($l in (& "$env:SystemRoot\System32\mountvol.exe")) {
         $t = "$l".Trim()
@@ -602,7 +610,7 @@ function Get-GVolumes([switch]$SemCache) {
         elseif ($atual -and $t -match '^[A-Za-z]:\\$') { $mapa[$t.ToUpper()] = $atual }
         elseif (-not $t) { $atual = $null }
     }
-    $script:CacheVolumes = $mapa; $script:CacheVolumesEm = Get-Date
+    $script:CacheVolumes = $mapa; $script:CacheVolumesEm = Get-Date; $script:CacheVolumesLetras = $letras
     $mapa
 }
 
@@ -687,11 +695,8 @@ function Resolve-GBase($perfil) {
         if ($m -and $m.VolumeId -eq $perfil.DestinoVolumeId) { return $b.TrimEnd('\') }
     }
     $vols = Get-GVolumes
-    $letra = $vols.Keys | Where-Object { $vols[$_] -eq $perfil.DestinoVolumeId } | Select-Object -First 1
-    if (-not $letra) {
-        $vols = Get-GVolumes -SemCache
-        $letra = $vols.Keys | Where-Object { $vols[$_] -eq $perfil.DestinoVolumeId } | Select-Object -First 1
-    }
+    $letra = $null
+    foreach ($k in $vols.Keys) { if ($vols[$k] -eq $perfil.DestinoVolumeId) { $letra = $k; break } }
     if (-not $letra) { return $null }
     $perfil.DestinoUltimaLetra = $letra
     ($letra + $pasta).TrimEnd('\')
