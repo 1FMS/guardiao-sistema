@@ -95,6 +95,18 @@ SEGURANÇA DOS SEUS DADOS
 - Remover um backup da lista, ou desinstalar o programa, NÃO apaga o que já foi copiado.
 
 
+ATUALIZAÇÕES
+------------
+O Guardião se atualiza sozinho. Ao entrar no Windows e a cada 6 horas, ele procura no GitHub
+uma versão nova publicada. Se achar, baixa, confere e instala sem perguntar: fecha por alguns
+segundos e abre de novo. Seus backups e configurações continuam como estão, e um aviso perto
+do relógio mostra a versão nova.
+- "Procurar atualização agora": no menu do ícone perto do relógio.
+- Para não atualizar sozinho, desmarque "Atualizar automaticamente" no rodapé da janela.
+- Se uma atualização falhar, o Guardião continua na versão que já estava instalada e anota o
+  motivo no registro.
+
+
 DESINSTALAR
 -----------
 Configurações do Windows > Aplicativos > Aplicativos instalados > Guardião de Arquivos >

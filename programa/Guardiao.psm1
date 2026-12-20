@@ -123,7 +123,7 @@ function New-GPerfil {
     }
 }
 
-function New-GConfig { [pscustomobject][ordered]@{ IniciarComWindows = $true; IntervaloVarreduraMinutos = 30; Perfis = @() } }
+function New-GConfig { [pscustomobject][ordered]@{ IniciarComWindows = $true; AtualizarAutomaticamente = $true; IntervaloVarreduraMinutos = 30; Perfis = @() } }
 
 function ConvertTo-GPerfil($o) {
     $p = New-GPerfil
@@ -146,6 +146,7 @@ function Read-GConfig([string]$arquivo) {
     }
     $c = New-GConfig
     if ($null -ne $o.IniciarComWindows) { $c.IniciarComWindows = [bool]$o.IniciarComWindows }
+    if ($null -ne $o.AtualizarAutomaticamente) { $c.AtualizarAutomaticamente = [bool]$o.AtualizarAutomaticamente }
     if ($o.IntervaloVarreduraMinutos) { $c.IntervaloVarreduraMinutos = [int]$o.IntervaloVarreduraMinutos }
     $c.Perfis = @($o.Perfis | Where-Object { $_ } | ForEach-Object { ConvertTo-GPerfil $_ })
     $c
@@ -674,7 +675,31 @@ function Send-GComando([string]$dados, [string]$acao, [string]$perfil = '', [int
     Save-GTextoAtomico ("$pasta\" + (Get-Date).ToString('yyyyMMddHHmmssfff') + '_' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.json') (ConvertTo-Json -InputObject $c)
 }
 
-$script:Tarefas = @{ Servico = 'Guardião de Arquivos - Serviço'; Bandeja = 'Guardião de Arquivos - Bandeja' }
+$script:Tarefas = @{ Servico = 'Guardião de Arquivos - Serviço'; Bandeja = 'Guardião de Arquivos - Bandeja'; Atualizacao = 'Guardião de Arquivos - Atualização' }
+
+# ───────── versões e atualização ─────────
+
+function Get-GVersaoLocal([string]$programa) {
+    try { (Get-Content -LiteralPath "$programa\versao.txt" -TotalCount 1 -ErrorAction Stop).Trim() } catch { '0.0.0' }
+}
+
+# 'v1.2.0' / '1.2' → [version]; $null se não for número de versão
+function ConvertTo-GVersao([string]$texto) {
+    $t = "$texto".Trim().TrimStart('v', 'V')
+    $v = $null
+    if ($t -match '^\d+(\.\d+){1,3}$' -and [version]::TryParse($t, [ref]$v)) { return $v }
+    $null
+}
+
+# Das versões publicadas no GitHub (releases: tag_name, zipball_url, draft, prerelease), a mais nova.
+# Rascunhos e "pré-lançamentos" ficam de fora: servem para testar sem atualizar os PCs.
+function Select-GVersaoMaisNova($releases) {
+    @($releases | Where-Object { $_ -and -not $_.draft -and -not $_.prerelease } | ForEach-Object {
+        $tag = if ($_.tag_name) { $_.tag_name } else { $_.name }
+        $v = ConvertTo-GVersao $tag
+        if ($v -and $_.zipball_url) { [pscustomobject]@{ Versao = $v; Tag = $tag; Zip = $_.zipball_url } }
+    } | Sort-Object Versao -Descending) | Select-Object -First 1
+}
 function Get-GNomeTarefa([string]$qual) { $script:Tarefas[$qual] }
 
 # Linha de comando que roda um script do Guardião sem janela de console.

@@ -8,13 +8,14 @@ Backup sincronizado **em tempo real** de qualquer pasta, ou de um disco inteiro,
 - Reconhece o disco de backup pela identidade, não pela letra. Se o disco for desconectado, espera, e ao reconectar copia o que mudou.
 - Você escolhe os tipos de arquivo: todos, ou grupos como Documentos, Planilhas, Imagens, Vídeos etc.
 - Ícone perto do relógio, janela simples, assistente de 4 passos e tela para restaurar versões.
+- **Atualiza sozinho** quando uma versão nova é publicada aqui no GitHub (*Releases*).
 - **Não precisa instalar nada nem ser administrador**: usa só o PowerShell 5.1 e o .NET Framework que já vêm no Windows. Por isso funciona mesmo com o *Smart App Control* do Windows 11 ligado, sem precisar de certificado de assinatura.
 
 ![Janela principal](docs/telas/principal.png)
 
 ## Instalar
 
-1. Copie esta pasta para o computador (pendrive, rede ou `git clone`).
+1. Copie esta pasta para o computador (`git clone`, *Code › Download ZIP*, pendrive ou rede).
 2. Dê dois cliques em **`Instalar.cmd`** e responda *Sim*.
 3. O assistente **Novo backup** abre na primeira vez.
 
@@ -33,6 +34,7 @@ O manual completo está em [docs/manual.md](docs/manual.md). Para desinstalar, u
 | `programa/servico.ps1` | Serviço sem janela, iniciado no login pelo Agendador de Tarefas. Vigia as pastas (`FileSystemWatcher`), confere os discos a cada 3 s e faz uma conferência completa ao iniciar, ao reconectar o disco e a cada 30 min. |
 | `programa/Guardiao.psm1` | Motor: filtro, cópia segura (temporário + renomear), versões, renomear/mover, lixeira, varredura com trava contra sumiço em massa, limpeza dos prazos e identificação de discos (`mountvol`). |
 | `programa/guardiao.ps1` | Interface WinForms: ícone na bandeja, janela principal, assistente, restauração. Conversa com o serviço por arquivos (`estado.json` e `comandos/`). |
+| `programa/atualizar.ps1` | Atualização automática: ao entrar no Windows e a cada 6 h, procura a *release* mais nova do repositório em `programa/repositorio.txt`, confere o pacote e roda o instalador sem perguntar. |
 | `instalar.ps1` / `programa/desinstalar.ps1` | Instalação por usuário em `%USERPROFILE%\Guardiao`, tarefas agendadas, atalhos e entrada em *Aplicativos instalados*. |
 
 No disco de backup, tudo fica em pastas normais, que podem ser abertas sem o programa:
@@ -50,7 +52,19 @@ No disco de backup, tudo fica em pastas normais, que podem ser abertas sem o pro
 .\testes\testes.ps1
 ```
 
-São 17 testes. Eles cobrem o motor e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, lixeira, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias.
+São 19 testes. Eles cobrem o motor, a escolha de versão da atualização automática (e a recusa de pacotes ruins) e o serviço rodando de verdade em segundo plano: tempo real, salvamento estilo Word, renomear pasta, lixeira, disco desconectado e reconectado, e pausa. Os testes usam só pastas temporárias.
+
+## Publicar uma versão nova (atualiza todos os PCs)
+
+Os PCs com o Guardião procuram versão nova ao entrar no Windows e a cada 6 horas. Só uma **release publicada** dispara a atualização; enviar para a `main` sozinho não muda nada nos PCs.
+
+1. Faça e teste a mudança (`.\testes\testes.ps1`) e envie para a `main`.
+2. Atualize `programa/versao.txt` (ex.: `1.2.0`).
+3. No GitHub: **Releases › Draft a new release**, crie a tag **`v1.2.0`** (sempre maior que a anterior), escreva o que mudou e clique em **Publish release**.
+
+Para testar antes num PC só, marque **Set as a pre-release**: pré-lançamentos e rascunhos são ignorados pela atualização automática. Nesse PC, instale pelo `Instalar.cmd` de um `git clone`.
+
+No Guardião, o menu do ícone tem **Procurar atualização agora**, e a opção **Atualizar automaticamente** fica no rodapé da janela. Quem consegue publicar releases neste repositório controla o que roda nos PCs: use a verificação em duas etapas na conta do GitHub.
 
 ## Estrutura
 

@@ -251,6 +251,51 @@ Teste 'Disco reconhecido pela identidade, não pela letra' {
     Igual '' "$(Resolve-GBase $p)" 'disco ausente'
 }
 
+Write-Host "`nAtualização automática" -ForegroundColor Cyan
+Teste 'Atualização: escolhe a versão publicada mais nova' {
+    Igual '1.2.0' (ConvertTo-GVersao 'v1.2.0') 'tag com v'
+    Igual '1.10' (ConvertTo-GVersao '1.10') 'sem v'
+    Afirmar ($null -eq (ConvertTo-GVersao 'teste')) 'tag que não é versão'
+    Afirmar ($null -eq (ConvertTo-GVersao 'v1.2.0-beta')) 'tag com sufixo'
+    $rel = @(
+        [pscustomobject]@{ tag_name = 'v1.9.0'; zipball_url = 'z190'; draft = $false; prerelease = $false },
+        [pscustomobject]@{ tag_name = 'v1.10.0'; zipball_url = 'z1100'; draft = $false; prerelease = $false },
+        [pscustomobject]@{ tag_name = 'v2.0.0'; zipball_url = 'z200'; draft = $false; prerelease = $true },
+        [pscustomobject]@{ tag_name = 'v3.0.0'; zipball_url = 'z300'; draft = $true; prerelease = $false },
+        [pscustomobject]@{ tag_name = 'nightly'; zipball_url = 'zn'; draft = $false; prerelease = $false })
+    $n = Select-GVersaoMaisNova $rel
+    Igual '1.10.0' $n.Versao '1.10 é mais nova que 1.9 (comparação numérica); pré-lançamento e rascunho ignorados'
+    Igual 'z1100' $n.Zip 'pacote certo'
+    Afirmar ($null -eq (Select-GVersaoMaisNova @())) 'sem versões'
+    Afirmar ((Select-GVersaoMaisNova $rel[0]).Versao -lt [version]'1.10.0') 'versão local maior não atualiza'
+}
+
+Teste 'Atualização: configuração liga/desliga e pacote ruim não é instalado' {
+    $a = New-Ambiente; $dados = "$($a.Raiz)\dados"
+    $c = New-GConfig; Afirmar $c.AtualizarAutomaticamente 'ligada por padrão'
+    $c.AtualizarAutomaticamente = $false; Save-GConfig $c "$dados\config.json"
+    Afirmar (-not (Read-GConfig "$dados\config.json").AtualizarAutomaticamente) 'desligada é lembrada'
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $atualizar = Join-Path $programa 'atualizar.ps1'
+    # desligada: não faz nada (nem procura)
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $atualizar -Dados $dados; Igual 0 $LASTEXITCODE 'desligada sai sem erro'
+    Afirmar (-not (Existe "$dados\atualizacao.json")) 'desligada não procura'
+    # pacote sem os arquivos do programa
+    Escrever "$($a.Raiz)\pct1\x\instalar.ps1" "'oi'"
+    Compress-Archive -Path "$($a.Raiz)\pct1\*" -DestinationPath "$($a.Raiz)\incompleto.zip"
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $atualizar -Dados $dados -Zip "$($a.Raiz)\incompleto.zip" -Versao 9.0.0
+    Igual 1 $LASTEXITCODE 'pacote incompleto recusado'
+    Afirmar ((Ler "$dados\atualizacao.json") -match 'incompleto') 'motivo registrado'
+    # pacote com erro de sintaxe
+    foreach ($f in 'servico.ps1', 'guardiao.ps1', 'Guardiao.psm1', 'atualizar.ps1') { Escrever "$($a.Raiz)\pct2\x\programa\$f" "'ok'" }
+    Escrever "$($a.Raiz)\pct2\x\instalar.ps1" "Write-Host 'INSTALOU'; if ("
+    Compress-Archive -Path "$($a.Raiz)\pct2\*" -DestinationPath "$($a.Raiz)\sintaxe.zip"
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $atualizar -Dados $dados -Zip "$($a.Raiz)\sintaxe.zip" -Versao 9.0.0
+    Igual 1 $LASTEXITCODE 'pacote com erro recusado'
+    Afirmar ((Ler "$dados\atualizacao.json") -match 'sintaxe') 'motivo registrado'
+    Afirmar ((Ler "$dados\logs\guardiao_$((Get-Date).ToString('yyyy-MM-dd')).log") -match 'não foi possível atualizar') 'aviso no registro'
+}
+
 if (-not $SemServico) {
     Write-Host "`nServiço (rodando de verdade em segundo plano)" -ForegroundColor Cyan
     Teste 'Serviço: tempo real, Word, renomear, apagar, desconectar/reconectar, pausa' {
@@ -317,4 +362,4 @@ if (-not $SemServico) {
 foreach ($r in $script:Ambientes) { try { [IO.Directory]::Delete((ConvertTo-GLongo $r), $true) } catch { } }
 Write-Host ''
 Write-Host "Aprovados: $($script:Aprovados)   Com falha: $($script:Falhas.Count)" -ForegroundColor $(if ($script:Falhas.Count) { 'Red' } else { 'Green' })
-if ($script:Falhas.Count) { exit 1 }
+if ($script:Falhas.Count) { exit 1 } else { exit 0 }

@@ -6,7 +6,7 @@
       e aparece em Configurações > Aplicativos para desinstalar.
   Uso: dois cliques em Instalar.cmd   (ou  .\instalar.ps1 [-Silencioso] [-SemAbrir])
 #>
-param([switch]$Silencioso, [switch]$SemAbrir, [string]$Pasta = "$env:USERPROFILE\Guardiao")
+param([switch]$Silencioso, [switch]$SemAbrir, [string]$Pasta = "$env:USERPROFILE\Guardiao", [string]$Versao = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $fonte = Join-Path $PSScriptRoot 'programa'
@@ -14,7 +14,8 @@ Import-Module (Join-Path $fonte 'Guardiao.psm1') -Force -DisableNameChecking
 
 $Prog = "$Pasta\programa"; $Dados = "$Pasta\dados"
 $nome = 'Guardião de Arquivos'
-$versao = (Get-Content (Join-Path $fonte 'versao.txt') -TotalCount 1).Trim()
+# A versão vem da tag do GitHub (atualização automática) ou do versao.txt do pacote.
+$versao = if ($Versao) { $Versao } else { (Get-Content (Join-Path $fonte 'versao.txt') -TotalCount 1).Trim() }
 function Avisar([string]$t, [string]$icone = 'Information') { if (-not $Silencioso) { [void][Windows.Forms.MessageBox]::Show($t, $nome, 'OK', $icone) }; Write-Host $t }
 
 try {
@@ -39,6 +40,7 @@ try {
     if ((Resolve-Path $fonte).Path.TrimEnd('\') -ne (Resolve-Path $Prog).Path.TrimEnd('\')) {
         Get-ChildItem $fonte -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Prog -Force }
     }
+    [IO.File]::WriteAllText("$Prog\versao.txt", "$versao`r`n", [Text.Encoding]::ASCII)
     Copy-Item (Join-Path $PSScriptRoot 'docs\manual.md') "$Pasta\Manual do Guardião.txt" -Force -ErrorAction SilentlyContinue
 
     # 3) início automático (Agendador de Tarefas, só para este usuário)
@@ -55,6 +57,14 @@ try {
     $cfgBandeja = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName (Get-GNomeTarefa 'Bandeja') -Description 'Guardião de Arquivos: ícone perto do relógio.' `
         -Action (New-ScheduledTaskAction -Execute $c.Exe -Argument $c.Args) -Trigger $gatilho -Principal $principal -Settings $cfgBandeja -Force | Out-Null
+    # atualização automática: ao entrar no Windows (depois de 3 min) e a cada 6 horas
+    $c = Get-GComandoOculto "$Prog\atualizar.ps1" "-Dados `"$Dados`""
+    $gLogon = New-ScheduledTaskTrigger -AtLogOn -User $usuario; $gLogon.Delay = 'PT3M'
+    $gPeriodico = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Hours 6)
+    $cfgAtual = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RunOnlyIfNetworkAvailable `
+                  -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName (Get-GNomeTarefa 'Atualizacao') -Description 'Guardião de Arquivos: procura versão nova no GitHub e atualiza.' `
+        -Action (New-ScheduledTaskAction -Execute $c.Exe -Argument $c.Args) -Trigger @($gLogon, $gPeriodico) -Principal $principal -Settings $cfgAtual -Force | Out-Null
     $cfg = Read-GConfig "$Dados\config.json"
     if (-not $cfg.IniciarComWindows) { foreach ($q in 'Servico', 'Bandeja') { Disable-ScheduledTask -TaskName (Get-GNomeTarefa $q) | Out-Null } }
 
@@ -84,6 +94,13 @@ try {
     Write-Host "$nome $versao instalado em $Pasta" -ForegroundColor Green
     if ($atualizando) { Avisar "$nome atualizado para a versão $versao." }
 } catch {
-    Avisar "Não foi possível instalar: $($_.Exception.Message)" 'Error'
+    $erro = $_.Exception.Message
+    if ($atualizando) {
+        # atualização falhou no meio: registra e religa o backup com o que estiver instalado
+        try { Write-GLog "$Dados\logs" "Atualização: a instalação da versão $versao falhou — $erro" } catch { }
+        try { Start-GServico $Prog $Dados } catch { }
+        if ($Silencioso -and -not $SemAbrir) { try { $abrir = Get-GComandoOculto "$Prog\guardiao.ps1" "-Dados `"$Dados`" -Bandeja"; Start-Process -FilePath $abrir.Exe -ArgumentList $abrir.Args } catch { } }
+    }
+    Avisar "Não foi possível instalar: $erro" 'Error'
     exit 1
 }

@@ -15,7 +15,7 @@ try { $ev = $null; if ([Threading.EventWaitHandle]::TryOpenExisting((Get-GNomeMu
 $fim = (Get-Date).AddSeconds(25)
 while ((Test-GServicoAtivo $Dados) -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 500 }
 
-foreach ($q in 'Servico', 'Bandeja') { Unregister-ScheduledTask -TaskName (Get-GNomeTarefa $q) -Confirm:$false -ErrorAction SilentlyContinue }
+foreach ($q in 'Servico', 'Bandeja', 'Atualizacao') { Unregister-ScheduledTask -TaskName (Get-GNomeTarefa $q) -Confirm:$false -ErrorAction SilentlyContinue }
 foreach ($lnk in @(([Environment]::GetFolderPath('Programs') + "\$nome.lnk"), ([Environment]::GetFolderPath('Desktop') + "\$nome.lnk"))) { Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue }
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuardiaoDeArquivos' -Recurse -Force -ErrorAction SilentlyContinue
 

@@ -564,7 +564,9 @@ $cInicio = New-Object Windows.Forms.CheckBox; $cInicio.Text = 'Iniciar com o Win
 $lnkLogs = New-Object Windows.Forms.LinkLabel; $lnkLogs.Text = 'Abrir pasta de registros'; $lnkLogs.AutoSize = $true; $lnkLogs.Margin = New-Object Windows.Forms.Padding 20, 4, 0, 0
 $lVersao = New-Rotulo '' $Fonte.Base $Cor.Suave; $lVersao.Margin = New-Object Windows.Forms.Padding 20, 4, 0, 0
 $lVersao.Text = 'versão ' + $(try { (Get-Content -LiteralPath "$Programa\versao.txt" -ErrorAction Stop | Select-Object -First 1) } catch { 'dev' })
-$rod.Controls.AddRange(@($cInicio, $lnkLogs, $lVersao)); $tl.Controls.Add($rod)
+$cAtualizar = New-Object Windows.Forms.CheckBox; $cAtualizar.Text = 'Atualizar automaticamente'; $cAtualizar.AutoSize = $true; $cAtualizar.Checked = $script:Config.AtualizarAutomaticamente
+$cAtualizar.Margin = New-Object Windows.Forms.Padding 16, 3, 0, 0
+$rod.Controls.AddRange(@($cInicio, $cAtualizar, $lnkLogs, $lVersao)); $tl.Controls.Add($rod)
 
 function Get-PerfilSelecionado { if ($lvPerfis.SelectedItems.Count) { $id = $lvPerfis.SelectedItems[0].Tag; @($script:Config.Perfis) | Where-Object { $_.Id -eq $id } | Select-Object -First 1 } }
 
@@ -616,6 +618,7 @@ $miPausar = New-Object Windows.Forms.ToolStripMenuItem 'Pausar'; [void]$menu.Ite
 [void](Add-ItemMenu $miPausar.DropDown 'Até eu retomar' { Send-Comando 'pausar' '' 0 })
 $miRetomar = Add-ItemMenu $menu 'Retomar' { Send-Comando 'retomar' }
 [void](Add-ItemMenu $menu 'Restaurar arquivos…' { Show-Restaurar })
+[void](Add-ItemMenu $menu 'Procurar atualização agora' { Start-ProcuraAtualizacao })
 [void]$menu.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
 [void](Add-ItemMenu $menu 'Sair' {
     $r = Show-Mensagem "Fechar o Guardião?`n`nO backup automático vai parar até você abrir o Guardião de novo ou reiniciar o computador." 'Question' 'YesNo'
@@ -663,6 +666,43 @@ $bRest.Add_Click({ Show-Restaurar })
 $bPausa.Add_Click({ if ($script:Estado -and $script:Estado.PausadoAte) { Send-Comando 'retomar' } else { Send-Comando 'pausar' '' 60 } })
 $lvPerfis.Add_SelectedIndexChanged({ $tem = $lvPerfis.SelectedItems.Count -gt 0; $bEditar.Enabled = $tem; $bRemover.Enabled = $tem })
 $cInicio.Add_CheckedChanged({ try { Set-InicioComWindows $cInicio.Checked } catch { Show-Mensagem "Não foi possível alterar: $($_.Exception.Message)" 'Warning' } })
+$cAtualizar.Add_CheckedChanged({ $script:Config.AtualizarAutomaticamente = $cAtualizar.Checked; Save-Config })
+
+# ───────── atualização ─────────
+$ArqAtualizacao = "$Dados\atualizacao.json"
+$script:ProcuraManualEm = $null
+$script:AtualizacaoEm = if ([IO.File]::Exists($ArqAtualizacao)) { [IO.File]::GetLastWriteTimeUtc($ArqAtualizacao) } else { [datetime]::MinValue }
+function Start-ProcuraAtualizacao {
+    $c = Get-GComandoOculto "$Programa\atualizar.ps1" "-Dados `"$Dados`" -Forcar"
+    Start-Process -FilePath $c.Exe -ArgumentList $c.Args -WindowStyle Hidden
+    $script:ProcuraManualEm = Get-Date
+    $Tray.ShowBalloonTip(3000, 'Guardião de Arquivos', 'Procurando versão nova…', 'Info')
+}
+# Resposta da procura manual (o atualizador grava atualizacao.json)
+function Update-Atualizacao {
+    if (-not $script:ProcuraManualEm) { return }
+    if (((Get-Date) - $script:ProcuraManualEm).TotalMinutes -gt 3) { $script:ProcuraManualEm = $null; return }
+    if (-not [IO.File]::Exists($ArqAtualizacao)) { return }
+    $em = [IO.File]::GetLastWriteTimeUtc($ArqAtualizacao)
+    if ($em -eq $script:AtualizacaoEm) { return }
+    $script:AtualizacaoEm = $em; $script:ProcuraManualEm = $null
+    try { $r = [IO.File]::ReadAllText($ArqAtualizacao, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { return }
+    switch -Wildcard ($r.Resultado) {
+        'EmDia' { $Tray.ShowBalloonTip(4000, 'Guardião está atualizado', "Você já tem a versão mais nova ($($r.Local)).", 'Info') }
+        'SemVersoes' { $Tray.ShowBalloonTip(4000, 'Guardião de Arquivos', 'Nenhuma versão publicada no GitHub ainda.', 'Info') }
+        'Instalando' { $Tray.ShowBalloonTip(4000, 'Atualizando o Guardião', "Instalando a versão $($r.Remota). Ele fecha e abre de novo sozinho.", 'Info') }
+        'Erro*' { $Tray.ShowBalloonTip(6000, 'Não foi possível atualizar', ($r.Resultado -replace '^Erro: ', ''), 'Warning') }
+    }
+}
+# Depois de uma atualização: avisa uma vez qual versão foi instalada
+function Show-AvisoVersaoNova {
+    $atual = Get-GVersaoLocal $Programa
+    $arq = "$Dados\versao-vista.txt"
+    $vista = try { (Get-Content -LiteralPath $arq -TotalCount 1 -ErrorAction Stop).Trim() } catch { '' }
+    if ($vista -eq $atual) { return }
+    try { [IO.File]::WriteAllText($arq, $atual) } catch { }
+    if ($vista) { $Tray.ShowBalloonTip(6000, 'Guardião atualizado', "Agora na versão $atual. Seus backups continuam normalmente.", 'Info') }
+}
 $lnkLogs.Add_LinkClicked({ Start-Process explorer.exe "`"$Logs`"" })
 
 # ───────── atualização periódica ─────────
@@ -688,6 +728,7 @@ function Update-Tudo {
     $picEscudo.Image = Get-ImagemEscudo $g.Estado; $lTitulo.Text = $g.Titulo; $lTitulo.ForeColor = $(if ($g.Estado -eq 'EmDia') { $Cor.Texto } else { Get-CorEstado $g.Estado }); $lSub.Text = $g.Texto
     $pausado = $script:Estado -and $script:Estado.PausadoAte
     $bPausa.Text = $(if ($pausado) { 'Retomar' } else { 'Pausar 1 hora' }); $miRetomar.Visible = [bool]$pausado; $miPausar.Visible = -not $pausado
+    Update-Atualizacao
     # avisos quando o disco sai/volta
     if ($script:Estado) {
         foreach ($e in @($script:Estado.Perfis)) {
@@ -730,6 +771,7 @@ if ($Captura) {
 
 # ───────── início ─────────
 $Timer.Start()
+Show-AvisoVersaoNova
 Update-Tudo
 if (-not $Bandeja) {
     Show-Janela
