@@ -22,6 +22,7 @@ $Dados = $Dados.TrimEnd('\')
 $Logs = "$Dados\logs"
 $ArqConfig = "$Dados\config.json"
 $ArqPausa = "$Dados\pausa.json"
+$ArqDiscosVistos = "$Dados\discos-vistos.json"
 
 $mutex = New-Object Threading.Mutex($false, (Get-GNomeMutex 'GuardiaoServico' $Dados))
 try { if (-not $mutex.WaitOne(0)) { exit 0 } } catch [Threading.AbandonedMutexException] { }
@@ -36,6 +37,19 @@ $Config = $null
 $PausadoAte = $null
 $Sair = $false
 
+# Quando cada disco de backup esteve conectado pela última vez (para avisar de disco esquecido).
+$DiscosVistos = @{}
+$DiscosVistosEm = @{}   # Id → quando foi gravado (no máximo a cada 10 min por perfil)
+try { $o = [IO.File]::ReadAllText($ArqDiscosVistos) | ConvertFrom-Json; foreach ($pr in $o.PSObject.Properties) { $DiscosVistos[$pr.Name] = "$($pr.Value)" } } catch { }
+
+function Set-DiscoVisto([string]$id, [bool]$forcar = $false) {
+    $agora = Get-Date
+    $ult = $script:DiscosVistosEm[$id]
+    if (-not $forcar -and $ult -and ($agora - $ult).TotalMinutes -lt 10) { return }
+    $script:DiscosVistos[$id] = $agora.ToString('o'); $script:DiscosVistosEm[$id] = $agora
+    try { Save-GTextoAtomico $ArqDiscosVistos (ConvertTo-Json -InputObject $script:DiscosVistos) } catch { }
+}
+
 if ([IO.File]::Exists($ArqPausa)) {
     try { $PausadoAte = [datetime]::Parse((Get-Content -LiteralPath $ArqPausa -Raw | ConvertFrom-Json).Ate) } catch { }
 }
@@ -43,7 +57,8 @@ if ([IO.File]::Exists($ArqPausa)) {
 function New-Controle($perfil) {
     @{ Perfil = $perfil; Json = (ConvertTo-Json -InputObject $perfil -Compress -Depth 4); Ctx = $null; Base = $null
        Estado = 'Parado'; Detalhe = ''; Vigias = @(); Fontes = @(); Pendentes = @{}; Varredura = $null
-       PedirVarredura = $false; ProximaVarredura = [datetime]::MaxValue; UltimaVarredura = $null; UltimoResultado = $null }
+       PedirVarredura = $false; ProximaVarredura = [datetime]::MaxValue; UltimaVarredura = $null; UltimoResultado = $null
+       UltimaLimpeza = [datetime]::MinValue }
 }
 
 # ───────── vigias (FileSystemWatcher) ─────────
@@ -158,10 +173,15 @@ function Receive-Evento($ev) {
     }
 }
 
+$PorQuando = [Comparison[object]] { param($x, $y) $x.Quando.CompareTo($y.Quando) }
 function Invoke-Pendentes($c) {
     if (-not $c.Ctx -or $c.Pendentes.Count -eq 0) { return }
     $agora = Get-Date
-    foreach ($p in @($c.Pendentes.Values | Where-Object { $_.Quando -le $agora } | Sort-Object Quando)) {
+    $prontos = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $c.Pendentes.Values) { if ($p.Quando -le $agora) { $prontos.Add($p) } }
+    if ($prontos.Count -eq 0) { return }
+    $prontos.Sort($PorQuando)
+    foreach ($p in $prontos) {
         $c.Pendentes.Remove($p.Rel.ToLowerInvariant())
         if ($p.Tipo -eq 'apagar') {
             $o = Get-GCaminhoOrigem $c.Ctx $p.Rel
@@ -182,17 +202,19 @@ function Invoke-Pendentes($c) {
 
 function Start-Varredura($c) {
     $estado = [hashtable]::Synchronized(@{ Cancelar = $false; Progresso = 'iniciando…'; Resultado = $null; Erro = $null })
+    $limpar = $c.UltimaLimpeza -ne (Get-Date).Date     # prazos e pastas vazias: uma vez por dia
     $ps = [powershell]::Create()
     [void]$ps.AddScript({
-        param($modulo, $perfilJson, $base, $logs, $estado)
+        param($modulo, $perfilJson, $base, $logs, $estado, $limpar)
         try {
+            [Threading.Thread]::CurrentThread.Priority = 'Lowest'
             Import-Module $modulo -DisableNameChecking
             $perfil = ConvertTo-GPerfil ($perfilJson | ConvertFrom-Json)
             $ctx = New-GContexto $perfil $base $logs
-            $estado.Resultado = Invoke-GVarredura $ctx $estado
+            $estado.Resultado = Invoke-GVarredura $ctx $estado $limpar
         } catch { $estado.Erro = "$($_.Exception.Message)" }
-    }).AddArgument((Join-Path $PSScriptRoot 'Guardiao.psm1')).AddArgument($c.Json).AddArgument($c.Base).AddArgument($Logs).AddArgument($estado)
-    $c.Varredura = @{ PS = $ps; H = $ps.BeginInvoke(); Estado = $estado; Inicio = Get-Date }
+    }).AddArgument((Join-Path $PSScriptRoot 'Guardiao.psm1')).AddArgument($c.Json).AddArgument($c.Base).AddArgument($Logs).AddArgument($estado).AddArgument($limpar)
+    $c.Varredura = @{ PS = $ps; H = $ps.BeginInvoke(); Estado = $estado; Inicio = Get-Date; Limpar = $limpar }
     $c.PedirVarredura = $false
 }
 
@@ -207,12 +229,18 @@ function Complete-Varredura($c) {
     $r = $v.Estado.Resultado
     $c.UltimoResultado = $r
     if ($v.Estado.Erro) { $c.Estado = 'Erro'; $c.Detalhe = "Falha na conferência: $($v.Estado.Erro)"; Write-GCtxLog $c.Ctx $c.Detalhe; return }
+    if ($v.Limpar -and $r -and -not $r.Aviso) { $c.UltimaLimpeza = (Get-Date).Date }
     if ($r -and $r.Falhas -and $c.Ctx) {   # arquivos abertos/na nuvem: tenta de novo daqui a pouco
         foreach ($rel in $r.Falhas) { Add-Pendente $c $rel 'copiar' $EsperaNovaTentativa 1 }
     }
 }
 
 # ───────── disco / origem / pausa ─────────
+
+function Test-CopiaNova($c) {
+    foreach ($p in $c.Pendentes.Values) { if ($p.Tent -eq 0 -and $p.Tipo -eq 'copiar') { return $true } }
+    $false
+}
 
 function Update-Perfil($c) {
     $p = $c.Perfil
@@ -223,8 +251,10 @@ function Update-Perfil($c) {
         return
     }
     $base = Resolve-GBase $p
+    if ($base) { Set-DiscoVisto $p.Id }
     if (-not $base) {
         if ($c.Estado -ne 'DiscoAusente') {
+            if ($c.Ctx) { Set-DiscoVisto $p.Id $true }
             if ($c.Ctx) { Write-GCtxLog $c.Ctx 'Disco de backup desconectado — aguardando ele voltar.' }
             Stop-Perfil $c 'DiscoAusente' ("Conecte o disco '" + $(if ($p.DestinoRotulo) { $p.DestinoRotulo } else { $p.DestinoUltimaLetra }) + "'")
         }
@@ -247,7 +277,8 @@ function Update-Perfil($c) {
         $c.Detalhe = ''
     }
     if ($c.Varredura) { $c.Estado = 'Copiando'; $c.Detalhe = 'Conferindo: ' + $c.Varredura.Estado.Progresso }
-    elseif (@($c.Pendentes.Values | Where-Object { $_.Tent -eq 0 -and $_.Tipo -eq 'copiar' }).Count) { $c.Estado = 'Copiando'; $c.Detalhe = 'Copiando alterações' }
+    elseif ($c.PedirVarredura) { $c.Estado = 'Copiando'; $c.Detalhe = 'Conferindo: iniciando…' }   # não diz "em dia" antes de conferir
+    elseif (Test-CopiaNova $c) { $c.Estado = 'Copiando'; $c.Detalhe = 'Copiando alterações' }
     elseif ($c.Estado -eq 'Erro' -and $c.Detalhe -like '*cheio*' -and $c.Pendentes.Count) { }
     else {
         $c.Estado = 'EmDia'
@@ -303,20 +334,27 @@ function Receive-Comandos {
     }
 }
 
+# Grava estado.json só quando algo mudou, mais um sinal de vida a cada 15 s (menos escrita no disco).
+$EstadoChave = ''; $EstadoGravadoEm = [datetime]::MinValue
 function Write-Estado {
     $lista = foreach ($c in $Perfis.Values) {
         [ordered]@{
             Id = $c.Perfil.Id; Nome = $c.Perfil.Nome; Estado = $c.Estado; Detalhe = $c.Detalhe
             Base = $c.Base; Pendentes = $c.Pendentes.Count
             UltimaVarredura = $(if ($c.UltimaVarredura) { $c.UltimaVarredura.ToString('o') } else { '' })
+            DiscoVistoEm = "$($DiscosVistos[$c.Perfil.Id])"
         }
     }
     $e = [ordered]@{
-        Atualizado = (Get-Date).ToString('o'); Pid = $PID
+        Atualizado = ''; Pid = $PID
         PausadoAte = $(if ($PausadoAte) { $PausadoAte.ToString('o') } else { '' })
         Perfis = @($lista)
     }
-    try { Save-GTextoAtomico "$Dados\estado.json" (ConvertTo-Json -InputObject $e -Depth 4) } catch { }
+    $chave = ConvertTo-Json -InputObject $e -Depth 4 -Compress
+    $agora = Get-Date
+    if ($chave -eq $script:EstadoChave -and ($agora - $script:EstadoGravadoEm).TotalSeconds -lt 15) { return }
+    $e.Atualizado = $agora.ToString('o')
+    try { Save-GTextoAtomico "$Dados\estado.json" (ConvertTo-Json -InputObject $e -Depth 4); $script:EstadoChave = $chave; $script:EstadoGravadoEm = $agora } catch { }
 }
 
 # ───────── laço principal ─────────

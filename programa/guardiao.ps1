@@ -141,7 +141,7 @@ function Get-EstadoGeral {
     $perfis = @($script:Config.Perfis)
     if ($perfis.Count -eq 0) { return @{ Estado = 'Parado'; Titulo = 'Nenhum backup configurado'; Texto = 'Clique em "Novo backup" para começar.' } }
     $e = $script:Estado
-    $vivo = $e -and ((Get-Date) - [datetime]$e.Atualizado).TotalSeconds -lt 20
+    $vivo = $e -and ((Get-Date) - [datetime]$e.Atualizado).TotalSeconds -lt 45
     if (-not $vivo) { return @{ Estado = 'SemServico'; Titulo = 'O backup automático não está rodando'; Texto = 'Tentando iniciar… Se continuar assim, reinicie o computador.' } }
     $estados = @($e.Perfis | ForEach-Object { $_.Estado })
     $ordem = 'Erro', 'DiscoAusente', 'OrigemAusente', 'Copiando', 'Pausado', 'EmDia', 'Parado'

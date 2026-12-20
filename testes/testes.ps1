@@ -388,6 +388,11 @@ if (-not $SemServico) {
         try {
             Esperar { (Estado).Estado -eq 'EmDia' -and (Existe "$base\Atual\inicial.docx") } 40 'primeira conferência'
             Afirmar (Existe "$base\.guardiao.json") 'marcador no destino'
+            Afirmar ((Estado).DiscoVistoEm) 'disco visto registrado no estado'
+            Afirmar (Existe "$dados\discos-vistos.json") 'arquivo de discos vistos'
+            $t1 = [IO.File]::GetLastWriteTimeUtc("$dados\estado.json")
+            Start-Sleep -Seconds 5
+            Igual $t1.Ticks ([IO.File]::GetLastWriteTimeUtc("$dados\estado.json")).Ticks 'estado não regravado sem mudança'
 
             Escrever "$($a.Origem)\novo\doc.docx" 'v1'
             Esperar { (Existe "$base\Atual\novo\doc.docx") } 20 'arquivo novo copiado em tempo real'
